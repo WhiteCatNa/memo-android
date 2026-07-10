@@ -1,0 +1,53 @@
+# 备忘录安卓最小可用版
+
+一个本地优先的安卓备忘录最小可用版本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
+
+## 功能
+
+- 新建、编辑、删除备忘录
+- 标题和正文自动保存
+- 搜索标题或正文
+- 置顶笔记，列表按置顶和最近编辑排序
+- 侧边抽屉筛选：全部、已置顶、有提醒、未分类、已归档和标签
+- 多标签管理，标签支持名称和 Emoji 图标
+- 归档和取消归档备忘录
+- 每条笔记可添加和删除图片，图片会复制到应用本地图片目录
+- 每条笔记内置待办清单
+- 单次提醒通知，通知点击回到对应笔记
+- 跟随系统深色模式
+- 内置中文手写风格字体
+
+## 构建
+
+本项目需要 JDK 17 和 Android SDK。当前目录已经包含 Gradle 包装脚本：
+
+```sh
+./gradlew assembleDebug
+```
+
+如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
+
+```properties
+sdk.dir=/path/to/Android/sdk
+```
+
+## 测试
+
+```sh
+./gradlew testDebugUnitTest
+./gradlew connectedDebugAndroidTest
+```
+
+`UiScreenshotTest` 会在模拟器中生成界面截图，输出路径为应用外部文件目录下的 `Pictures/screenshots/`。
+
+当前项目路径包含中文字符时，`connectedDebugAndroidTest` 可能被 Android Gradle Plugin 的安装器误判测试 APK 路径。可以先构建测试包，再用 `adb install` 和 `am instrument` 手动运行。
+
+## 资源说明
+
+- 背景图位于 `app/src/main/res/drawable-nodpi/memo_background.png`。
+- 手写字体位于 `app/src/main/res/font/lxgw_wenkai_regular.ttf`，来源为开源字体 LXGW WenKai。
+- 用户添加到笔记里的图片会复制到应用内部的 `files/note_images/` 目录，不依赖原相册文件权限。
+
+## 项目图
+
+文件关系图放在 [docs/diagrams/file-relationships.md](docs/diagrams/file-relationships.md)。后续任何文件职责、目录结构或调用关系变化，都要检查这张图是否需要同步更新。
