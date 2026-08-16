@@ -1,6 +1,6 @@
 # 备忘录安卓最小可用版
 
-一个本地优先的安卓备忘录最小可用版本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
+一个本地优先的安卓备忘录最小可用版本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。界面按 Material 3 设计稿实现，设计源在 [docs/design/figma-m3](docs/design/figma-m3)。
 
 ## 功能
 
@@ -15,7 +15,7 @@
 - 每条笔记内置待办清单
 - 单次提醒通知，通知点击回到对应笔记
 - 跟随系统深色模式
-- 内置中文手写风格字体
+- 标题使用霞鹜文楷，正文使用系统无衬线字体
 
 ## 构建
 
@@ -44,8 +44,9 @@ sdk.dir=/path/to/Android/sdk
 
 ## 资源说明
 
-- 背景图位于 `app/src/main/res/drawable-nodpi/memo_background.png`。
-- 手写字体位于 `app/src/main/res/font/lxgw_wenkai_regular.ttf`，来源为开源字体 LXGW WenKai。
+- Material 3 颜色、圆角和画板在 [docs/design/figma-m3](docs/design/figma-m3)。
+- 手写字体位于 `app/src/main/res/font/lxgw_wenkai_regular.ttf`，来源为开源字体 LXGW WenKai，用于标题。
+- `memo_background.png` 仍可作为笔记图片样例，不再作为应用全屏背景。
 - 用户添加到笔记里的图片会复制到应用内部的 `files/note_images/` 目录，不依赖原相册文件权限。
 
 ## 项目图

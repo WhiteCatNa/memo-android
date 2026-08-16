@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>备忘录 UI / Material 3</title>
+  <style>
+    @font-face {
+      font-family: "LXGW WenKai";
+      src: url("../../../app/src/main/res/font/lxgw_wenkai_regular.ttf") format("truetype");
+    }
+    :root {
+      --primary: #3558D4;
+      --on-primary: #FFFFFF;
+      --primary-container: #DCE1FF;
+      --on-primary-container: #00174A;
+      --secondary: #585E72;
+      --secondary-container: #DDE1F9;
+      --on-secondary-container: #151B2C;
+      --error: #BA1A1A;
+      --background: #F8F9FF;
+      --on-background: #191B23;
+      --surface: #F8F9FF;
+      --on-surface: #191B23;
+      --on-surface-variant: #44464F;
+      --outline: #757780;
+      --outline-variant: #C5C6D0;
+      --surface-lowest: #FFFFFF;
+      --surface-low: #F2F3FA;
+      --surface-container: #ECEDF4;
+      --surface-high: #E6E8EF;
+      --headline: "LXGW WenKai", "PingFang SC", sans-serif;
+      --body: "Roboto", "Noto Sans SC", sans-serif;
+    }
+    .dark {
+      --primary: #B6C4FF;
+      --on-primary: #002A78;
+      --primary-container: #123DBB;
+      --on-primary-container: #DCE1FF;
+      --secondary: #C1C5DD;
+      --secondary-container: #414659;
+      --on-secondary-container: #DDE1F9;
+      --error: #FFB4AB;
+      --background: #111318;
+      --on-background: #E2E2E9;
+      --surface: #111318;
+      --on-surface: #E2E2E9;
+      --on-surface-variant: #C5C6D0;
+      --outline: #8F909A;
+      --outline-variant: #44464F;
+      --surface-lowest: #0C0E13;
+      --surface-low: #191B23;
+      --surface-container: #1D1F27;
+      --surface-high: #282A31;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--body);
+      background: #E8EAF0;
+      color: #191B23;
+    }
+    body.solo { background: #000; }
+    h1 { font-family: var(--headline); margin: 0 0 8px; }
+    .page { padding: 32px; }
+    body.solo .page { padding: 0; background: #000; }
+    .meta { max-width: 1100px; margin-bottom: 28px; }
+    .meta p { color: #44464F; line-height: 1.5; }
+    .gallery { display: flex; flex-wrap: wrap; gap: 28px; }
+    body.solo .meta, body.solo .phone:not(.visible) { display: none; }
+    body.solo .gallery { gap: 0; }
+    .phone {
+      width: 360px;
+      height: 800px;
+      background: var(--background);
+      color: var(--on-surface);
+      position: relative;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(16, 20, 40, 0.18);
+      flex: none;
+    }
+    .label {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #585E72;
+      margin-bottom: 8px;
+      font-weight: 600;
+    }
+    body.solo .label { display: none; }
+    .status {
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 16px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .appbar {
+      height: 56px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 4px 0 4px;
+    }
+    .appbar .titles { flex: 1; min-width: 0; }
+    .appbar h2 {
+      font-family: var(--headline);
+      font-size: 22px;
+      line-height: 28px;
+      margin: 0;
+      font-weight: 500;
+    }
+    .appbar .sub {
+      font-size: 12px;
+      color: var(--on-surface-variant);
+    }
+    .icon {
+      width: 40px;
+      height: 40px;
+      display: grid;
+      place-items: center;
+      border-radius: 20px;
+      font-size: 18px;
+    }
+    .content { padding: 0 16px 16px; }
+    .search {
+      height: 56px;
+      border-radius: 28px;
+      background: var(--surface-high);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      color: var(--on-surface-variant);
+      margin-bottom: 12px;
+    }
+    .search .q { flex: 1; }
+    .fab {
+      position: absolute;
+      right: 16px;
+      bottom: 24px;
+      height: 56px;
+      border-radius: 16px;
+      background: var(--primary);
+      color: var(--on-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 20px 0 16px;
+      font-weight: 600;
+      box-shadow: 0 8px 16px rgba(53, 88, 212, 0.28);
+    }
+    .empty {
+      margin-top: 96px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+      color: var(--on-surface-variant);
+    }
+    .empty .bubble {
+      width: 72px;
+      height: 72px;
+      border-radius: 36px;
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      display: grid;
+      place-items: center;
+      font-size: 28px;
+      margin-bottom: 8px;
+    }
+    .empty h3 {
+      font-family: var(--headline);
+      color: var(--on-surface);
+      margin: 0;
+      font-size: 18px;
+    }
+    .btn {
+      margin-top: 8px;
+      height: 40px;
+      padding: 0 20px;
+      border-radius: 20px;
+      background: var(--secondary-container);
+      color: var(--on-secondary-container);
+      display: grid;
+      place-items: center;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--surface-lowest);
+      border-radius: 16px;
+      padding: 16px;
+      margin-bottom: 12px;
+    }
+    .card.pinned { background: color-mix(in srgb, var(--primary-container) 55%, var(--surface-lowest)); }
+    .card h3 {
+      font-family: var(--headline);
+      margin: 0;
+      font-size: 18px;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .card p {
+      margin: 8px 0 0;
+      color: var(--on-surface-variant);
+      font-size: 14px;
+      line-height: 20px;
+    }
+    .chips { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .chip {
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: var(--surface-container);
+      display: grid;
+      place-items: center;
+      font-size: 12px;
+    }
+    .meta-line {
+      margin-top: 10px;
+      font-size: 11px;
+      color: var(--on-surface-variant);
+    }
+    .drawer-scrim {
+      position: absolute;
+      inset: 0;
+      background: rgba(25, 27, 35, 0.4);
+    }
+    .drawer {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 280px;
+      background: var(--surface-low);
+      padding: 24px 12px;
+    }
+    .drawer h2 {
+      font-family: var(--headline);
+      margin: 8px 16px 16px;
+      font-size: 22px;
+    }
+    .ditem {
+      height: 48px;
+      border-radius: 24px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 16px;
+      margin-bottom: 4px;
+    }
+    .ditem.sel { background: var(--secondary-container); color: var(--on-secondary-container); }
+    .section-label {
+      margin: 16px 16px 8px;
+      color: var(--on-surface-variant);
+      font-size: 14px;
+    }
+    .title-field {
+      font-family: var(--headline);
+      font-size: 28px;
+      line-height: 36px;
+      color: var(--on-surface);
+      padding: 8px 0 12px;
+    }
+    .title-field.ph { color: var(--on-surface-variant); }
+    .body-field {
+      min-height: 160px;
+      background: var(--surface-container);
+      border-radius: 16px;
+      padding: 16px;
+      color: var(--on-surface);
+      line-height: 24px;
+    }
+    .body-field.ph { color: var(--on-surface-variant); }
+    .todo-head {
+      display: flex;
+      align-items: center;
+      margin: 16px 0 8px;
+      font-family: var(--headline);
+      font-size: 18px;
+    }
+    .todo-head span { margin-left: auto; color: var(--primary); font-family: var(--body); font-size: 14px; font-weight: 600; }
+    .todo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 48px;
+    }
+    .box {
+      width: 18px; height: 18px; border-radius: 2px;
+      border: 2px solid var(--primary);
+    }
+    .box.on { background: var(--primary); }
+    .meta-card {
+      margin-top: 16px;
+      background: var(--surface-low);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+    .mrow {
+      min-height: 56px;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      border-top: 1px solid var(--outline-variant);
+    }
+    .mrow:first-child { border-top: 0; }
+    .mrow .grow { flex: 1; }
+    .mrow .k { font-size: 12px; color: var(--on-surface-variant); }
+    .mrow .v { font-size: 14px; }
+    .thumbs { display: flex; gap: 8px; padding: 0 16px 12px; }
+    .thumb { width: 72px; height: 72px; border-radius: 12px; background: linear-gradient(135deg, #9BB0FF, #3558D4); }
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: rgba(25, 27, 35, 0.45);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .dialog {
+      width: 100%;
+      background: var(--surface-container);
+      border-radius: 28px;
+      padding: 24px;
+    }
+    .dialog h3 { font-family: var(--headline); margin: 0 0 12px; font-size: 22px; }
+    .dialog p { margin: 0 0 16px; color: var(--on-surface-variant); line-height: 22px; }
+    .actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .actions b { color: var(--primary); padding: 8px 12px; }
+    .actions .danger { color: var(--error); }
+    .swatches { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding: 16px; }
+    .swatch { height: 56px; border-radius: 12px; padding: 8px; font-size: 10px; }
+    .foundations { padding: 16px; }
+    .foundations h2 { font-family: var(--headline); margin: 0 0 12px; }
+    .type-row { margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="meta">
+      <h1>备忘录 UI / Material 3</h1>
+      <p>360×800 画板。标题用霞鹜文楷，正文用无衬线。卡片用 surfaceContainer，不用照片背景和描边框。</p>
+    </div>
+    <div class="gallery">
+
+      <div>
+        <div class="label">Foundations</div>
+        <section class="phone" id="foundations">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="foundations">
+            <h2>Tokens</h2>
+            <div class="swatches">
+              <div class="swatch" style="background:#3558D4;color:#fff">primary</div>
+              <div class="swatch" style="background:#DCE1FF">primaryC</div>
+              <div class="swatch" style="background:#F8F9FF">surface</div>
+              <div class="swatch" style="background:#FFFFFF">lowest</div>
+              <div class="swatch" style="background:#ECEDF4">container</div>
+              <div class="swatch" style="background:#E6E8EF">high</div>
+              <div class="swatch" style="background:#DDE1F9">secondaryC</div>
+              <div class="swatch" style="background:#BA1A1A;color:#fff">error</div>
+            </div>
+            <div class="type-row" style="font-family:var(--headline);font-size:28px">标题 霞鹜文楷 28</div>
+            <div class="type-row" style="font-size:16px;line-height:24px">正文 Roboto / 系统黑体 16/24</div>
+            <div class="type-row" style="font-size:12px;color:#44464F">label 12 · 圆角 12/16/28 · 页边距 16</div>
+            <div style="margin-top:16px;height:48px;border-radius:12px;background:#ECEDF4;display:grid;place-items:center">shape medium 12</div>
+            <div style="margin-top:8px;height:48px;border-radius:16px;background:#FFFFFF;display:grid;place-items:center">shape large 16</div>
+            <div style="margin-top:8px;height:48px;border-radius:28px;background:#E6E8EF;display:grid;place-items:center">search 28</div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">List / Empty</div>
+        <section class="phone" id="list-empty">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">☰</div>
+            <div class="titles"><h2>备忘录</h2><div class="sub">全部</div></div>
+          </div>
+          <div class="content">
+            <div class="search"><span>⌕</span><span class="q">搜索标题或正文</span></div>
+            <div class="empty">
+              <div class="bubble">✎</div>
+              <h3>全部还没有备忘录</h3>
+              <div>点右下角写第一条</div>
+              <div class="btn">新建</div>
+            </div>
+          </div>
+          <div class="fab">＋ 新建</div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">List / Notes</div>
+        <section class="phone" id="list-notes">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">☰</div>
+            <div class="titles"><h2>备忘录</h2><div class="sub">全部</div></div>
+          </div>
+          <div class="content">
+            <div class="search"><span>⌕</span><span class="q">搜索标题或正文</span></div>
+            <div class="card pinned">
+              <h3>📌 今日灵感</h3>
+              <p>把零散想法写下来，晚一点再慢慢整理。</p>
+              <div class="chips"><div class="chip">✨ 灵感</div></div>
+              <div class="meta-line">编辑于 2026/8/16 09:20</div>
+            </div>
+            <div class="card">
+              <h3>Weekend plans</h3>
+              <p>Buy milk and walk the dog</p>
+              <div class="meta-line">编辑于 2026/8/16 04:31 · 提醒 18:00</div>
+            </div>
+          </div>
+          <div class="fab">＋ 新建</div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">List / Search</div>
+        <section class="phone" id="list-search">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">☰</div>
+            <div class="titles"><h2>备忘录</h2><div class="sub">全部</div></div>
+          </div>
+          <div class="content">
+            <div class="search"><span>⌕</span><span class="q" style="color:var(--on-surface)">旅行</span><span>✕</span></div>
+            <div class="empty">
+              <div class="bubble">⌕</div>
+              <h3>没有找到匹配的备忘录</h3>
+              <div>试试标题或正文里的其他关键词</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Drawer</div>
+        <section class="phone" id="drawer">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">☰</div>
+            <div class="titles"><h2>备忘录</h2><div class="sub">全部</div></div>
+          </div>
+          <div class="content">
+            <div class="search"><span>⌕</span><span class="q">搜索标题或正文</span></div>
+            <div class="card"><h3>Weekend plans</h3><p>Buy milk and walk the dog</p></div>
+          </div>
+          <div class="drawer-scrim"></div>
+          <aside class="drawer">
+            <h2>整理</h2>
+            <div class="ditem sel">📝 全部</div>
+            <div class="ditem">📌 已置顶</div>
+            <div class="ditem">⏰ 有提醒</div>
+            <div class="ditem">📄 未分类</div>
+            <div class="ditem">📦 已归档</div>
+            <div class="section-label">标签</div>
+            <div class="ditem">✨ 灵感</div>
+          </aside>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Editor / Empty</div>
+        <section class="phone" id="editor-empty">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">←</div>
+            <div class="titles"><h2>编辑备忘录</h2></div>
+            <div class="icon">📌</div>
+            <div class="icon">⏰</div>
+            <div class="icon">⋮</div>
+          </div>
+          <div class="content">
+            <div class="title-field ph">标题</div>
+            <div class="body-field ph">正文</div>
+            <div class="todo-head">待办清单 <span>＋ 添加</span></div>
+            <div class="meta-card">
+              <div class="mrow"><div class="grow"><div class="k">图片</div><div class="v">还没有添加图片</div></div><div style="color:var(--primary)">添加</div></div>
+              <div class="mrow"><div class="grow"><div class="k">标签</div><div class="v">未分类</div></div><div style="color:var(--primary)">添加</div></div>
+              <div class="mrow"><div class="grow"><div class="k">提醒</div><div class="v">未设置</div></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Editor / Filled</div>
+        <section class="phone" id="editor-filled">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">←</div>
+            <div class="titles"><h2>编辑备忘录</h2></div>
+            <div class="icon">📌</div>
+            <div class="icon">⏰</div>
+            <div class="icon">⋮</div>
+          </div>
+          <div class="content">
+            <div class="title-field">今日灵感</div>
+            <div class="body-field">把零散想法写下来，晚一点再慢慢整理。</div>
+            <div class="todo-head">待办清单 0/1 <span>＋ 添加</span></div>
+            <div class="todo"><div class="box"></div><div>整理灵感卡片</div></div>
+            <div class="meta-card">
+              <div class="mrow"><div class="grow"><div class="k">图片</div><div class="v">1 张</div></div><div style="color:var(--primary)">添加</div></div>
+              <div class="thumbs"><div class="thumb"></div></div>
+              <div class="mrow"><div class="grow"><div class="k">标签</div><div class="chips" style="margin:0"><div class="chip">✨ 灵感</div></div></div><div style="color:var(--primary)">管理</div></div>
+              <div class="mrow"><div class="grow"><div class="k">提醒</div><div class="v">2026-08-16 18:00</div></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Dialog / Tags</div>
+        <section class="phone" id="dialog-tags">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar"><div class="icon">←</div><div class="titles"><h2>编辑备忘录</h2></div></div>
+          <div class="scrim">
+            <div class="dialog">
+              <h3>管理标签</h3>
+              <p>为这条备忘录选择标签</p>
+              <div class="chip" style="width:max-content;background:var(--secondary-container)">✨ 灵感</div>
+              <div class="actions" style="margin-top:24px"><b>取消</b><b>保存</b></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Dialog / Delete</div>
+        <section class="phone" id="dialog-delete">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar"><div class="icon">←</div><div class="titles"><h2>编辑备忘录</h2></div></div>
+          <div class="scrim">
+            <div class="dialog">
+              <h3>删除备忘录？</h3>
+              <p>删除后无法从应用内恢复。</p>
+              <div class="actions"><b>取消</b><b class="danger">删除</b></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">List / Notes Dark</div>
+        <section class="phone dark" id="list-notes-dark">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">☰</div>
+            <div class="titles"><h2>备忘录</h2><div class="sub">全部</div></div>
+          </div>
+          <div class="content">
+            <div class="search"><span>⌕</span><span class="q">搜索标题或正文</span></div>
+            <div class="card pinned">
+              <h3>📌 今日灵感</h3>
+              <p>把零散想法写下来，晚一点再慢慢整理。</p>
+              <div class="chips"><div class="chip">✨ 灵感</div></div>
+              <div class="meta-line">编辑于 2026/8/16 09:20</div>
+            </div>
+          </div>
+          <div class="fab">＋ 新建</div>
+        </section>
+      </div>
+
+      <div>
+        <div class="label">Editor / Filled Dark</div>
+        <section class="phone dark" id="editor-filled-dark">
+          <div class="status"><span>9:41</span><span>LTE  100%</span></div>
+          <div class="appbar">
+            <div class="icon">←</div>
+            <div class="titles"><h2>编辑备忘录</h2></div>
+            <div class="icon">📌</div>
+            <div class="icon">⏰</div>
+            <div class="icon">⋮</div>
+          </div>
+          <div class="content">
+            <div class="title-field">今日灵感</div>
+            <div class="body-field">把零散想法写下来，晚一点再慢慢整理。</div>
+            <div class="todo-head">待办清单 0/1 <span>＋ 添加</span></div>
+            <div class="todo"><div class="box"></div><div>整理灵感卡片</div></div>
+            <div class="meta-card">
+              <div class="mrow"><div class="grow"><div class="k">标签</div><div class="v">✨ 灵感</div></div></div>
+              <div class="mrow"><div class="grow"><div class="k">提醒</div><div class="v">2026-08-16 18:00</div></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+    </div>
+  </div>
+  <script>
+    const screen = new URLSearchParams(location.search).get("screen");
+    if (screen) {
+      document.body.classList.add("solo");
+      const node = document.getElementById(screen);
+      if (node) node.classList.add("visible");
+    }
+  </script>
+</body>
+</html>

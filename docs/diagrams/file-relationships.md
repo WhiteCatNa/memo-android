@@ -18,26 +18,29 @@ flowchart TD
     Manifest --> MainActivity["MainActivity.kt"]
     Manifest --> MemoApplication["MemoApplication.kt"]
     App --> Resources["资源文件"]
-    Resources --> Background["背景图 memo_background.png"]
-    Resources --> Fonts["手写字体 lxgw_wenkai_*.ttf"]
+    Resources --> SampleImage["样例图 memo_background.png"]
+    Resources --> Fonts["标题字体 lxgw_wenkai_*.ttf"]
     App --> LocalImages["应用内部图片目录 files/note_images/"]
+    Root --> Design["docs/design/figma-m3"]
+    Design --> Tokens["tokens.json"]
+    Design --> Frames["360x800 画板"]
 
     MemoApplication --> Database["AppDatabase.kt"]
     MemoApplication --> Repository["MemoRepository.kt"]
     MemoApplication --> Scheduler["AndroidReminderScheduler.kt"]
 
-    MainActivity --> Theme["主题"]
+    MainActivity --> Theme["Theme.kt / MemoShapes.kt"]
     Theme --> Fonts
+    Theme --> Tokens
     MainActivity --> ViewModel["界面状态管理"]
-    MainActivity --> UI["界面"]
-    UI --> Background
+    MainActivity --> UI["MemoApp.kt"]
 
-    UI --> ListScreen["列表页"]
+    UI --> ListScreen["NoteListScreen.kt"]
     UI --> Drawer["侧边抽屉筛选"]
-    UI --> EditorScreen["编辑页"]
-    UI --> ImageSection["图片区域"]
-    UI --> TagDialog["标签管理弹窗"]
-    UI --> ReminderDialog["提醒弹窗"]
+    UI --> EditorScreen["NoteEditorScreen.kt"]
+    UI --> ImageSection["ImageComponents.kt"]
+    UI --> TagDialog["TagComponents.kt"]
+    UI --> ReminderDialog["ReminderComponents.kt"]
     UI --> TodoRow["待办行"]
     ImageSection --> LocalImages
 
@@ -93,6 +96,7 @@ flowchart TD
 ## 维护规则
 
 - 修改 `app/src/main/java/com/example/memoapp/ui/` 中屏幕、导航或状态管理关系时，检查界面与状态管理部分。
+- 修改 Material 3 颜色、圆角或画板时，同步 `docs/design/figma-m3/tokens.json` 和 `Theme.kt` / `MemoShapes.kt`。
 - 修改 `data/` 中实体、DAO、数据库或仓库时，检查 Room 与 Repository 部分。
 - 修改标签、筛选、归档或 Room 版本时，检查标签关联表和迁移部分。
 - 修改图片添加、删除、存储目录或图片实体时，检查图片区域、内部图片目录和 Room 迁移部分。

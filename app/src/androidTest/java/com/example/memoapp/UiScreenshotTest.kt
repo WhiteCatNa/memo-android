@@ -18,7 +18,7 @@ import java.io.FileOutputStream
 @RunWith(AndroidJUnit4::class)
 class UiScreenshotTest {
     @Test
-    fun captureHandwritingLayout() {
+    fun captureMaterialLayout() {
         val app = InstrumentationRegistry
             .getInstrumentation()
             .targetContext
@@ -31,7 +31,7 @@ class UiScreenshotTest {
                 app.repository.updateNoteContent(
                     noteId = noteId,
                     title = "今日灵感",
-                    body = "把零散想法写下来，晚一点再慢慢整理。\n手写体配上淡淡背景，会更像一本随身备忘录。",
+                    body = "把零散想法写下来，晚一点再慢慢整理。",
                 )
                 app.repository.setPinned(noteId, true)
                 app.repository.replaceTagsForNote(noteId, listOf(tagId))
@@ -47,13 +47,13 @@ class UiScreenshotTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             Thread.sleep(1_000)
             scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "handwriting-layout-view.png")
+                saveActivityScreenshot(activity, "m3-list-view.png")
             }
             tap(520f, 430f)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             Thread.sleep(500)
             scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "editor-layout-view.png")
+                saveActivityScreenshot(activity, "m3-editor-view.png")
             }
             tap(72f, 88f)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -62,7 +62,7 @@ class UiScreenshotTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             Thread.sleep(500)
             scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "drawer-layout-view.png")
+                saveActivityScreenshot(activity, "m3-drawer-view.png")
             }
         }
     }
