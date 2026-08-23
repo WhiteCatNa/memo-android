@@ -17,13 +17,24 @@
 - 跟随系统深色模式
 - 标题使用霞鹜文楷，正文使用系统无衬线字体
 
+## 下载
+
+可直接安装的正式版 APK：
+
+- [memoapp-1.0-release.apk](releases/memoapp-1.0-release.apk)
+
+下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经装过调试版的，可以直接覆盖安装。
+
 ## 构建
 
 本项目需要 JDK 17 和 Android SDK。当前目录已经包含 Gradle 包装脚本：
 
 ```sh
 ./gradlew assembleDebug
+./gradlew assembleRelease
 ```
+
+正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.0-release.apk`。
 
 如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
 
