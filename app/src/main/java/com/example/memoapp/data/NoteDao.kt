@@ -21,8 +21,8 @@ interface NoteDao {
             )
             AND (
                 :query = ''
-                OR title LIKE '%' || :query || '%'
-                OR body LIKE '%' || :query || '%'
+                OR title LIKE '%' || :query || '%' ESCAPE '\'
+                OR body LIKE '%' || :query || '%' ESCAPE '\'
             )
             AND (
                 :filterType = 0
@@ -116,6 +116,9 @@ interface NoteDao {
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM note_images WHERE noteId = :noteId")
     suspend fun maxImagePosition(noteId: Long): Int
+
+    @Query("SELECT * FROM note_images WHERE noteId = :noteId")
+    suspend fun imagesForNote(noteId: Long): List<NoteImageEntity>
 
     @Insert
     suspend fun insertImage(image: NoteImageEntity): Long

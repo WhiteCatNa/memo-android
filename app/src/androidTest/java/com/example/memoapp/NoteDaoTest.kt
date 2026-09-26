@@ -8,6 +8,7 @@ import com.example.memoapp.data.NoteEntity
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteImageEntity
 import com.example.memoapp.data.NoteTagCrossRef
+import com.example.memoapp.data.SearchQuery
 import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TodoItemEntity
 import kotlinx.coroutines.flow.first
@@ -54,6 +55,17 @@ class NoteDaoTest {
 
         assertEquals("购物", dao.observeNotes("牛奶", NoteFilter.All.type.daoValue, null).first().single().note.title)
         assertEquals("会议", dao.observeNotes("旅行", NoteFilter.All.type.daoValue, null).first().single().note.title)
+    }
+
+    @Test
+    fun searchTreatsPercentAndUnderscoreAsLiteral() = runTest {
+        val dao = database.noteDao()
+        dao.insertNote(NoteEntity(title = "100%_off", body = "促销"))
+        dao.insertNote(NoteEntity(title = "普通笔记", body = "没有折扣"))
+
+        val matches = dao.observeNotes(SearchQuery.escape("%_"), NoteFilter.All.type.daoValue, null).first()
+
+        assertEquals(listOf("100%_off"), matches.map { it.note.title })
     }
 
     @Test

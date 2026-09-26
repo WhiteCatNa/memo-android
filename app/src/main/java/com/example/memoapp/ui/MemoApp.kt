@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.getValue
@@ -13,10 +14,14 @@ import androidx.compose.ui.Modifier
 @Composable
 fun MemoApp(
     viewModel: MemoViewModel,
-    initialNoteId: Long?,
+    openNoteRequest: OpenNoteRequest?,
     onRequestNotificationPermission: () -> Unit,
 ) {
-    var selectedNoteId by rememberSaveable { mutableStateOf(initialNoteId) }
+    var selectedNoteId by rememberSaveable { mutableStateOf(openNoteRequest?.noteId) }
+    LaunchedEffect(openNoteRequest?.token) {
+        val request = openNoteRequest ?: return@LaunchedEffect
+        selectedNoteId = request.noteId
+    }
     val currentNoteId = selectedNoteId
 
     Surface(

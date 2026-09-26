@@ -15,8 +15,7 @@ class AndroidReminderScheduler(
 
     override fun schedule(note: NoteEntity) {
         val reminderAt = note.reminderAt ?: return cancel(note.id)
-        val delay = reminderAt - System.currentTimeMillis()
-        if (delay <= 0L) return cancel(note.id)
+        val delay = ReminderScheduler.delayMillis(reminderAt, System.currentTimeMillis())
 
         val request = OneTimeWorkRequestBuilder<NoteReminderWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)

@@ -10,6 +10,7 @@ flowchart TD
     BuildConfig --> Settings["settings.gradle.kts"]
     BuildConfig --> RootBuild["build.gradle.kts"]
     BuildConfig --> AppBuild["app/build.gradle.kts"]
+    AppBuild --> Keystore["signing/memo-release.keystore"]
     BuildConfig --> Wrapper["gradlew / gradle-wrapper"]
 
     Root --> App["app/"]
@@ -24,7 +25,8 @@ flowchart TD
     Root --> Design["docs/design/figma-m3"]
     Design --> Tokens["tokens.json"]
     Design --> Frames["360x800 画板"]
-    Root --> Releases["releases/memoapp-1.0-release.apk"]
+    Root --> Releases["releases/memoapp-1.1-release.apk"]
+    Root --> Audit["docs/audit/v1.1.md"]
 
     MemoApplication --> Database["AppDatabase.kt"]
     MemoApplication --> Repository["MemoRepository.kt"]
@@ -52,7 +54,9 @@ flowchart TD
     Repository --> Dao["NoteDao.kt"]
     Repository --> Scheduler
     Repository --> NoteFilter
-    Repository --> LocalImages
+    Repository --> ImageFiles["NoteImageFiles.kt"]
+    Repository --> SearchQuery["SearchQuery.kt"]
+    ImageFiles --> LocalImages
 
     Database --> Migration["Room v1 -> v3 迁移"]
     Database --> Dao
@@ -72,7 +76,7 @@ flowchart TD
 
     Scheduler --> WorkManager["后台任务"]
     Scheduler --> Worker["提醒任务"]
-    Worker --> Database
+    Worker --> MemoApplication
     Worker --> Notification["系统通知"]
     Notification --> MainActivity
 
@@ -80,6 +84,9 @@ flowchart TD
     Tests --> DaoTest["NoteDaoTest.kt"]
     Tests --> ViewModelTest["MemoViewModelTest.kt"]
     Tests --> SchedulerTest["ReminderSchedulerTest.kt"]
+    Tests --> AuditTest["ReleaseAuditTest.kt"]
+    AuditTest --> SearchQuery
+    AuditTest --> ImageFiles
     Tests --> ScreenshotTest["UiScreenshotTest.kt"]
     DaoTest --> Database
     DaoTest --> NoteEntity

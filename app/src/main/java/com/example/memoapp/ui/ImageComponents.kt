@@ -36,6 +36,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.memoapp.data.NoteImageEntity
+import com.example.memoapp.data.NoteImageFiles
 import java.io.File
 import java.io.FileInputStream
 import kotlinx.coroutines.Dispatchers
@@ -173,10 +174,7 @@ internal suspend fun copyImageToNoteFolder(context: Context, noteId: Long, sourc
     }
 
 internal fun deleteLocalImageFile(uriString: String) {
-    val uri = Uri.parse(uriString)
-    if (uri.scheme == "file") {
-        uri.path?.let { File(it).delete() }
-    }
+    NoteImageFiles.delete(uriString)
 }
 
 internal fun decodeImageBitmap(

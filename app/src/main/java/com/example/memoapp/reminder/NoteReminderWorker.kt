@@ -14,8 +14,8 @@ import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.example.memoapp.MainActivity
+import com.example.memoapp.MemoApplication
 import com.example.memoapp.R
-import com.example.memoapp.data.AppDatabase
 
 class NoteReminderWorker(
     appContext: Context,
@@ -25,7 +25,7 @@ class NoteReminderWorker(
         val noteId = inputData.getLong(KEY_NOTE_ID, -1L)
         if (noteId <= 0L) return Result.success()
 
-        val dao = AppDatabase.create(applicationContext).noteDao()
+        val dao = (applicationContext as MemoApplication).database.noteDao()
         val note = dao.getNote(noteId) ?: return Result.success()
         val reminderAt = note.reminderAt ?: return Result.success()
         if (note.reminderDone || reminderAt > System.currentTimeMillis()) return Result.success()
@@ -66,7 +66,7 @@ class NoteReminderWorker(
         )
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_memo)
             .setContentTitle(title)
             .setContentText(body.ifBlank { "该看看这条备忘录了" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(body.ifBlank { "该看看这条备忘录了" }))

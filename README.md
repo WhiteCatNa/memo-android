@@ -19,11 +19,13 @@
 
 ## 下载
 
-可直接安装的正式版 APK：
+当前版本 1.1。可直接安装的正式版 APK：
 
-- [memoapp-1.0-release.apk](releases/memoapp-1.0-release.apk)
+- [memoapp-1.1-release.apk](releases/memoapp-1.1-release.apk)
 
-下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经装过调试版的，可以直接覆盖安装。
+下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和 1.1 不同，系统不会直接覆盖。之后的版本使用仓库里的 `signing/memo-release.keystore`，可以覆盖这次的 1.1。
+
+1.1 修了审计里的写入覆盖、过期提醒、通知跳转和删笔记残留图片。记录在 [docs/audit/v1.1.md](docs/audit/v1.1.md)。
 
 ## 构建
 
@@ -34,7 +36,7 @@
 ./gradlew assembleRelease
 ```
 
-正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.0-release.apk`。
+正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.1-release.apk`。
 
 如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
 
