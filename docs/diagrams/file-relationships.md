@@ -25,7 +25,7 @@ flowchart TD
     Root --> Design["docs/design/figma-m3"]
     Design --> Tokens["tokens.json"]
     Design --> Frames["360x800 画板"]
-    Root --> Releases["releases/memoapp-1.2.1-release.apk"]
+    Root --> Releases["releases/memoapp-1.3-release.apk"]
     Root --> Audit["docs/audit/v1.2.md"]
 
     MemoApplication --> Database["AppDatabase.kt"]
@@ -45,6 +45,7 @@ flowchart TD
     UI --> ImageSection["ImageComponents.kt"]
     UI --> TagDialog["TagComponents.kt"]
     UI --> ReminderDialog["ReminderComponents.kt"]
+    ReminderDialog --> ReminderPresets["ReminderPresets.kt"]
     UI --> TodoRow["待办行"]
     ImageSection --> LocalImages
 
@@ -56,6 +57,8 @@ flowchart TD
     Repository --> Scheduler
     Repository --> NoteFilter
     Repository --> ImageFiles["NoteImageFiles.kt"]
+    Repository --> NoteCopy["NoteCopy.kt"]
+    Repository --> Restorable["RestorableNote.kt"]
     Repository --> SearchQuery["SearchQuery.kt"]
     ImageFiles --> LocalImages
 
@@ -69,6 +72,7 @@ flowchart TD
     NoteEntity --> NoteWithTodos["NoteWithTodos.kt"]
     NoteEntity --> NoteWithTags["NoteWithTags.kt"]
     TodoEntity --> NoteWithTodos
+    TodoEntity --> NoteWithTags
     NoteImage --> NoteWithTodos
     TagEntity --> NoteWithTodos
     TagEntity --> NoteWithTags
@@ -85,6 +89,9 @@ flowchart TD
     Tests --> DaoTest["NoteDaoTest.kt"]
     Tests --> ViewModelTest["MemoViewModelTest.kt"]
     Tests --> SchedulerTest["ReminderSchedulerTest.kt"]
+    Tests --> FeatureTest["NoteFeaturesTest.kt"]
+    FeatureTest --> NoteCopy
+    FeatureTest --> ReminderPresets
     Tests --> ShareTest["NoteShareTextTest.kt"]
     ShareTest --> ShareText
     Tests --> AuditTest["ReleaseAuditTest.kt"]

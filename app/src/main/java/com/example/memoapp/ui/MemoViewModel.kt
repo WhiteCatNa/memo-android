@@ -9,6 +9,7 @@ import com.example.memoapp.data.NoteImageEntity
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.NoteWithTodos
+import com.example.memoapp.data.RestorableNote
 import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TodoItemEntity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +31,8 @@ class MemoViewModel(
 
     val searchQuery: StateFlow<String> = query
     val selectedFilter: StateFlow<NoteFilter> = filter
+    private val pendingDeleteState = MutableStateFlow<PendingDelete?>(null)
+    val pendingDelete: StateFlow<PendingDelete?> = pendingDeleteState
 
     val tags: StateFlow<List<TagEntity>> = repository.observeTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -84,8 +87,36 @@ class MemoViewModel(
 
     fun deleteNote(noteId: Long, onDeleted: () -> Unit) {
         viewModelScope.launch {
-            repository.deleteNote(noteId)
+            pendingDeleteState.value?.let { repository.discardDeletedImages(it.snapshot) }
+            val snapshot = repository.deleteNote(noteId)
+            pendingDeleteState.value = snapshot?.let {
+                PendingDelete(token = System.nanoTime(), snapshot = it)
+            }
             onDeleted()
+        }
+    }
+
+    fun undoPendingDelete(token: Long) {
+        viewModelScope.launch {
+            val pending = pendingDeleteState.value ?: return@launch
+            if (pending.token != token) return@launch
+            pendingDeleteState.value = null
+            repository.restoreNote(pending.snapshot)
+        }
+    }
+
+    fun commitPendingDelete(token: Long) {
+        viewModelScope.launch {
+            val pending = pendingDeleteState.value ?: return@launch
+            if (pending.token != token) return@launch
+            pendingDeleteState.value = null
+            repository.discardDeletedImages(pending.snapshot)
+        }
+    }
+
+    fun duplicateNote(noteId: Long, onDuplicated: (Long) -> Unit) {
+        viewModelScope.launch {
+            repository.duplicateNote(noteId)?.let(onDuplicated)
         }
     }
 
@@ -148,6 +179,11 @@ class MemoViewModel(
         }
     }
 }
+
+data class PendingDelete(
+    val token: Long,
+    val snapshot: RestorableNote,
+)
 
 class MemoViewModelFactory(
     private val application: MemoApplication,

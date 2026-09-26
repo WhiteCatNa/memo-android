@@ -58,6 +58,19 @@ class NoteDaoTest {
     }
 
     @Test
+    fun searchMatchesTodoText() = runTest {
+        val dao = database.noteDao()
+        val noteId = dao.insertNote(NoteEntity(title = "周末", body = "待定"))
+        dao.insertTodo(TodoItemEntity(noteId = noteId, text = "买面包"))
+        dao.insertNote(NoteEntity(title = "其他", body = "没有待办"))
+
+        val matches = dao.observeNotes("面包", NoteFilter.All.type.daoValue, null).first()
+
+        assertEquals(listOf("周末"), matches.map { it.note.title })
+        assertEquals(listOf("买面包"), matches.single().todos.map { it.text })
+    }
+
+    @Test
     fun searchTreatsPercentAndUnderscoreAsLiteral() = runTest {
         val dao = database.noteDao()
         dao.insertNote(NoteEntity(title = "100%_off", body = "促销"))

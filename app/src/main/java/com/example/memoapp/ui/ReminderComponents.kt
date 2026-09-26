@@ -2,9 +2,12 @@ package com.example.memoapp.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -36,6 +39,7 @@ fun ReminderSummary(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReminderDialog(
     initialReminderAt: Long?,
@@ -69,12 +73,27 @@ fun ReminderDialog(
         shape = MemoDialogShape,
         title = { Text("设置提醒时间") },
         text = {
+            val now = remember { Calendar.getInstance() }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "请输入提醒的日期和时间",
+                    text = "选一个时间，或自己填写",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AssistChip(
+                        onClick = { onConfirm(ReminderPresets.oneHourLater(System.currentTimeMillis())) },
+                        label = { Text("一小时后") },
+                    )
+                    AssistChip(
+                        onClick = { onConfirm(ReminderPresets.nextEvening(Calendar.getInstance())) },
+                        label = { Text(ReminderPresets.eveningLabel(now)) },
+                    )
+                    AssistChip(
+                        onClick = { onConfirm(ReminderPresets.tomorrowMorning(Calendar.getInstance())) },
+                        label = { Text("明天 09:00") },
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField(
                         value = year,

@@ -31,4 +31,19 @@ class ReleaseAuditTest {
         NoteImageFiles.delete("content://media/external/images/1")
         NoteImageFiles.delete("not a uri")
     }
+
+    @Test
+    fun duplicatingFileUriCopiesTheLocalImage() {
+        val file = File.createTempFile("memo-audit", ".image")
+        file.writeText("image")
+
+        val copyUri = requireNotNull(NoteImageFiles.duplicate(file.toURI().toString()))
+        val copy = File(java.net.URI(copyUri))
+
+        assertTrue(file.exists())
+        assertTrue(copy.exists())
+        assertEquals("image", copy.readText())
+        copy.delete()
+        file.delete()
+    }
 }

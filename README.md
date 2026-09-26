@@ -6,7 +6,7 @@
 
 - 新建、编辑、删除备忘录
 - 标题和正文自动保存
-- 搜索标题或正文
+- 搜索标题、正文或待办
 - 置顶笔记，列表按置顶和最近编辑排序
 - 侧边抽屉筛选：全部、已置顶、有提醒、未分类、已归档和标签
 - 多标签管理，标签支持名称和 Emoji 图标
@@ -15,18 +15,21 @@
 - 每条笔记内置待办清单
 - 单次提醒通知，通知点击回到对应笔记
 - 把备忘录分享成纯文本
+- 复制备忘录，副本包含正文、待办、标签和图片
+- 删除后可以在列表里撤销
+- 提醒可以选一小时后、今晚或明天早上
 - 跟随系统深色模式
 - 标题使用霞鹜文楷，正文使用系统无衬线字体
 
 ## 下载
 
-当前版本 1.2.1。可直接安装的正式版 APK：
+当前版本 1.3。可直接安装的正式版 APK：
 
-- [memoapp-1.2.1-release.apk](releases/memoapp-1.2.1-release.apk)
+- [memoapp-1.3-release.apk](releases/memoapp-1.3-release.apk)
 
-下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 及之后使用仓库里的 `signing/memo-release.keystore`，1.2.1 可以直接覆盖 1.1 和 1.2。
+下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 及之后使用仓库里的 `signing/memo-release.keystore`，1.3 可以直接覆盖 1.1 到 1.2.1。
 
-1.2 加上了备忘录分享，并修了待办和标签不刷新编辑时间、打开已删除笔记一直转圈、图片复制失败没提示，以及没发出通知却标成已提醒。1.2.1 修了待办快速输入时丢字。记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。1.1 的审计在 [docs/audit/v1.1.md](docs/audit/v1.1.md)。
+1.3 加上了复制备忘录、删除后撤销、快捷提醒，搜索也能匹配待办，列表会显示待办进度。1.2 的分享和审计记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。
 
 ## 构建
 
@@ -37,7 +40,7 @@
 ./gradlew assembleRelease
 ```
 
-正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.2.1-release.apk`。
+正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.3-release.apk`。
 
 如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
 

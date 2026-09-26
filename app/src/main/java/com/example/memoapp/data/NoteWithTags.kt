@@ -8,6 +8,11 @@ data class NoteWithTags(
     @Embedded val note: NoteEntity,
     @Relation(
         parentColumn = "id",
+        entityColumn = "noteId",
+    )
+    val todos: List<TodoItemEntity>,
+    @Relation(
+        parentColumn = "id",
         entityColumn = "id",
         associateBy = Junction(
             value = NoteTagCrossRef::class,

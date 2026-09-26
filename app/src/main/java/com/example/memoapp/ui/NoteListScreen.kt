@@ -39,6 +39,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -46,8 +50,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,9 +79,25 @@ fun NoteListScreen(
     val query by viewModel.searchQuery.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val pendingDelete by viewModel.pendingDelete.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val scheme = MaterialTheme.colorScheme
+
+    LaunchedEffect(pendingDelete?.token) {
+        val pending = pendingDelete ?: return@LaunchedEffect
+        val result = snackbarHostState.showSnackbar(
+            message = "已删除备忘录",
+            actionLabel = "撤销",
+            duration = SnackbarDuration.Long,
+        )
+        if (result == SnackbarResult.ActionPerformed) {
+            viewModel.undoPendingDelete(pending.token)
+        } else {
+            viewModel.commitPendingDelete(pending.token)
+        }
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -129,6 +151,7 @@ fun NoteListScreen(
                 )
             },
             containerColor = scheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
         ) { padding ->
             Column(
                 modifier = Modifier
@@ -142,7 +165,7 @@ fun NoteListScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = MemoSearchShape,
-                    placeholder = { Text("搜索标题或正文") },
+                    placeholder = { Text("搜索标题、正文或待办") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     trailingIcon = {
                         if (query.isNotBlank()) {
@@ -308,7 +331,7 @@ private fun EmptyState(
                 color = scheme.onSurface,
             )
             Text(
-                text = if (hasQuery) "试试标题或正文里的其他关键词" else "点右下角写第一条",
+                text = if (hasQuery) "试试标题、正文或待办里的其他关键词" else "点右下角写第一条",
                 style = MaterialTheme.typography.bodyMedium,
                 color = scheme.onSurfaceVariant,
             )
@@ -379,6 +402,15 @@ private fun NoteRow(
             if (noteWithTags.tags.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 TagChipRow(tags = noteWithTags.tags)
+            }
+            val todoItems = noteWithTags.todos.filter { it.text.isNotBlank() }
+            if (todoItems.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "待办 ${todoItems.count { it.isDone }}/${todoItems.size}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.primary,
+                )
             }
             Spacer(Modifier.height(10.dp))
             Text(

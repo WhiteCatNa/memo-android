@@ -56,10 +56,76 @@ class MemoRepository(
         }
     }
 
-    suspend fun deleteNote(noteId: Long) = writes.withLock {
-        dao.imagesForNote(noteId).forEach { NoteImageFiles.delete(it.uri) }
-        dao.getNote(noteId)?.let { dao.deleteNote(it) }
+    suspend fun deleteNote(noteId: Long): RestorableNote? = writes.withLock {
+        val existing = dao.getNoteWithTodos(noteId) ?: return@withLock null
+        dao.deleteNote(existing.note)
         reminderScheduler.cancel(noteId)
+        RestorableNote(
+            note = existing.note,
+            todos = existing.todos,
+            images = existing.images,
+            tagIds = existing.tags.map { it.id },
+        )
+    }
+
+    suspend fun restoreNote(snapshot: RestorableNote): Long = writes.withLock {
+        val newId = dao.insertNote(snapshot.note.copy(id = 0))
+        snapshot.todos.sortedBy { it.position }.forEach { todo ->
+            dao.insertTodo(todo.copy(id = 0, noteId = newId))
+        }
+        snapshot.images.sortedBy { it.position }.forEach { image ->
+            dao.insertImage(image.copy(id = 0, noteId = newId))
+        }
+        dao.replaceTagsForNote(newId, snapshot.tagIds)
+        val restored = dao.getNote(newId)
+        if (restored?.reminderAt != null && !restored.reminderDone) {
+            reminderScheduler.schedule(restored)
+        }
+        newId
+    }
+
+    fun discardDeletedImages(snapshot: RestorableNote) {
+        snapshot.images.forEach { NoteImageFiles.delete(it.uri) }
+    }
+
+    suspend fun duplicateNote(noteId: Long): Long? = writes.withLock {
+        val existing = dao.getNoteWithTodos(noteId) ?: return@withLock null
+        val now = System.currentTimeMillis()
+        val newId = dao.insertNote(
+            existing.note.copy(
+                id = 0,
+                title = NoteCopy.copiedTitle(existing.note.title),
+                isPinned = false,
+                isArchived = false,
+                reminderAt = null,
+                reminderDone = false,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+        existing.todos.sortedBy { it.position }.forEach { todo ->
+            dao.insertTodo(
+                todo.copy(
+                    id = 0,
+                    noteId = newId,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+        existing.images.sortedBy { it.position }.forEach { image ->
+            val copiedUri = NoteImageFiles.duplicate(image.uri) ?: return@forEach
+            dao.insertImage(
+                image.copy(
+                    id = 0,
+                    noteId = newId,
+                    uri = copiedUri,
+                    createdAt = now,
+                ),
+            )
+        }
+        dao.replaceTagsForNote(newId, existing.tags.map { it.id })
+        newId
     }
 
     suspend fun addTodo(noteId: Long) = writes.withLock {

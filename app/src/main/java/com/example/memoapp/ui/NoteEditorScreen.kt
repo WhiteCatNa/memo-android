@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
@@ -78,6 +79,7 @@ fun NoteEditorScreen(
     viewModel: MemoViewModel,
     noteId: Long,
     onBack: () -> Unit,
+    onDuplicated: (Long) -> Unit,
     onRequestNotificationPermission: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -122,7 +124,7 @@ fun NoteEditorScreen(
             onDismissRequest = { showDeleteDialog = false },
             shape = MemoDialogShape,
             title = { Text("删除备忘录？") },
-            text = { Text("删除后无法从应用内恢复。") },
+            text = { Text("删除后可以在列表里撤销。") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -240,6 +242,16 @@ fun NoteEditorScreen(
                                         putExtra(Intent.EXTRA_TEXT, text)
                                     }
                                     context.startActivity(Intent.createChooser(send, "分享备忘录"))
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    viewModel.duplicateNote(noteId, onDuplicated)
                                 },
                             )
                             DropdownMenuItem(

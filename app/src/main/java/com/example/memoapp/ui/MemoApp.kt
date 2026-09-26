@@ -38,6 +38,7 @@ fun MemoApp(
                 viewModel = viewModel,
                 noteId = currentNoteId,
                 onBack = { selectedNoteId = null },
+                onDuplicated = { selectedNoteId = it },
                 onRequestNotificationPermission = onRequestNotificationPermission,
             )
         }

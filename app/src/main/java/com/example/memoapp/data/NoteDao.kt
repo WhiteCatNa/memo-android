@@ -23,6 +23,11 @@ interface NoteDao {
                 :query = ''
                 OR title LIKE '%' || :query || '%' ESCAPE '\'
                 OR body LIKE '%' || :query || '%' ESCAPE '\'
+                OR EXISTS (
+                    SELECT 1 FROM todo_items
+                    WHERE todo_items.noteId = notes.id
+                        AND todo_items.text LIKE '%' || :query || '%' ESCAPE '\'
+                )
             )
             AND (
                 :filterType = 0
@@ -53,6 +58,10 @@ interface NoteDao {
     @Transaction
     @Query("SELECT * FROM notes WHERE id = :noteId")
     fun observeNoteWithTodos(noteId: Long): Flow<NoteWithTodos?>
+
+    @Transaction
+    @Query("SELECT * FROM notes WHERE id = :noteId")
+    suspend fun getNoteWithTodos(noteId: Long): NoteWithTodos?
 
     @Query("SELECT * FROM notes WHERE id = :noteId")
     suspend fun getNote(noteId: Long): NoteEntity?
