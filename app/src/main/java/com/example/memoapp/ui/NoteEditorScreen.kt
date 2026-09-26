@@ -1,9 +1,11 @@
 package com.example.memoapp.ui
 
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -34,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -46,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,8 +66,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.memoapp.data.NoteWithTodos
 import com.example.memoapp.data.TodoItemEntity
 import kotlinx.coroutines.launch
+
+private data class LoadedNote(val value: NoteWithTodos?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -74,7 +83,11 @@ fun NoteEditorScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scheme = MaterialTheme.colorScheme
-    val noteWithTodos by viewModel.observeNote(noteId).collectAsState(initial = null)
+    val snackbarHostState = remember { SnackbarHostState() }
+    val loadedNote by produceState<LoadedNote?>(initialValue = null, noteId) {
+        viewModel.observeNote(noteId).collect { value = LoadedNote(it) }
+    }
+    val noteWithTodos = loadedNote?.value
     val allTags by viewModel.tags.collectAsState()
     val note = noteWithTodos?.note
     var title by rememberSaveable(noteId) { mutableStateOf("") }
@@ -87,9 +100,11 @@ fun NoteEditorScreen(
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             scope.launch {
-                runCatching { copyImageToNoteFolder(context, noteId, uri) }
-                    .getOrNull()
-                    ?.let { viewModel.addImage(noteId, it) }
+                val copied = runCatching { copyImageToNoteFolder(context, noteId, uri) }
+                copied.onSuccess { viewModel.addImage(noteId, it) }
+                copied.onFailure { error ->
+                    snackbarHostState.showSnackbar(error.message?.takeIf { it.isNotBlank() } ?: "无法打开所选图片")
+                }
             }
         }
     }
@@ -200,6 +215,34 @@ fun NoteEditorScreen(
                         }
                         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                             DropdownMenuItem(
+                                text = { Text("分享") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Share, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    val current = note ?: return@DropdownMenuItem
+                                    val reminderText = current.reminderAt?.let { reminderAt ->
+                                        val formatted = formatFullTime(reminderAt)
+                                        if (current.reminderDone) "已提醒 $formatted" else formatted
+                                    }
+                                    val text = NoteShareText.format(
+                                        title = title,
+                                        body = body,
+                                        todos = noteWithTodos?.todos.orEmpty(),
+                                        tags = noteWithTodos?.tags.orEmpty(),
+                                        reminderText = reminderText,
+                                    )
+                                    val subject = title.trim().ifBlank { "备忘录" }
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                                        putExtra(Intent.EXTRA_TEXT, text)
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "分享备忘录"))
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(if (note?.isArchived == true) "取消归档" else "归档") },
                                 leadingIcon = {
                                     Icon(
@@ -242,8 +285,9 @@ fun NoteEditorScreen(
             )
         },
         containerColor = scheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
-        if (note == null) {
+        if (loadedNote == null) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -251,6 +295,20 @@ fun NoteEditorScreen(
                     .padding(padding),
             ) {
                 Text("正在打开备忘录")
+            }
+        } else if (note == null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("这条备忘录不存在")
+                    TextButton(onClick = onBack) {
+                        Text("返回")
+                    }
+                }
             }
         } else {
             val todos = noteWithTodos?.todos.orEmpty().sortedBy { it.position }

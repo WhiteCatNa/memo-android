@@ -72,20 +72,24 @@ class MemoRepository(
                 updatedAt = now,
             )
         )
+        dao.touchNote(noteId, now)
     }
 
     suspend fun updateTodo(todo: TodoItemEntity, text: String = todo.text, isDone: Boolean = todo.isDone) = writes.withLock {
+        val now = System.currentTimeMillis()
         dao.updateTodo(
             todo.copy(
                 text = text,
                 isDone = isDone,
-                updatedAt = System.currentTimeMillis(),
+                updatedAt = now,
             )
         )
+        dao.touchNote(todo.noteId, now)
     }
 
     suspend fun deleteTodo(todo: TodoItemEntity) = writes.withLock {
         dao.deleteTodo(todo)
+        dao.touchNote(todo.noteId, System.currentTimeMillis())
     }
 
     suspend fun addImage(noteId: Long, uri: String) = writes.withLock {
@@ -135,5 +139,6 @@ class MemoRepository(
 
     suspend fun replaceTagsForNote(noteId: Long, tagIds: List<Long>) = writes.withLock {
         dao.replaceTagsForNote(noteId, tagIds.distinct())
+        dao.touchNote(noteId, System.currentTimeMillis())
     }
 }

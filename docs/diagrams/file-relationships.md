@@ -25,8 +25,8 @@ flowchart TD
     Root --> Design["docs/design/figma-m3"]
     Design --> Tokens["tokens.json"]
     Design --> Frames["360x800 画板"]
-    Root --> Releases["releases/memoapp-1.1-release.apk"]
-    Root --> Audit["docs/audit/v1.1.md"]
+    Root --> Releases["releases/memoapp-1.2-release.apk"]
+    Root --> Audit["docs/audit/v1.2.md"]
 
     MemoApplication --> Database["AppDatabase.kt"]
     MemoApplication --> Repository["MemoRepository.kt"]
@@ -41,6 +41,7 @@ flowchart TD
     UI --> ListScreen["NoteListScreen.kt"]
     UI --> Drawer["侧边抽屉筛选"]
     UI --> EditorScreen["NoteEditorScreen.kt"]
+    EditorScreen --> ShareText["NoteShareText.kt"]
     UI --> ImageSection["ImageComponents.kt"]
     UI --> TagDialog["TagComponents.kt"]
     UI --> ReminderDialog["ReminderComponents.kt"]
@@ -84,6 +85,8 @@ flowchart TD
     Tests --> DaoTest["NoteDaoTest.kt"]
     Tests --> ViewModelTest["MemoViewModelTest.kt"]
     Tests --> SchedulerTest["ReminderSchedulerTest.kt"]
+    Tests --> ShareTest["NoteShareTextTest.kt"]
+    ShareTest --> ShareText
     Tests --> AuditTest["ReleaseAuditTest.kt"]
     AuditTest --> SearchQuery
     AuditTest --> ImageFiles

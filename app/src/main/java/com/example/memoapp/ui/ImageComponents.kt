@@ -164,11 +164,16 @@ internal suspend fun copyImageToNoteFolder(context: Context, noteId: Long, sourc
     withContext(Dispatchers.IO) {
         val imageDir = File(context.filesDir, "note_images").apply { mkdirs() }
         val target = File(imageDir, "note_${noteId}_${System.currentTimeMillis()}.image")
-        context.contentResolver.openInputStream(source).use { input ->
-            requireNotNull(input) { "无法打开所选图片" }
-            target.outputStream().use { output ->
-                input.copyTo(output)
+        try {
+            context.contentResolver.openInputStream(source).use { input ->
+                requireNotNull(input) { "无法打开所选图片" }
+                target.outputStream().use { output ->
+                    input.copyTo(output)
+                }
             }
+        } catch (error: Exception) {
+            target.delete()
+            throw error
         }
         Uri.fromFile(target).toString()
     }

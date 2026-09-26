@@ -30,18 +30,19 @@ class NoteReminderWorker(
         val reminderAt = note.reminderAt ?: return Result.success()
         if (note.reminderDone || reminderAt > System.currentTimeMillis()) return Result.success()
 
-        showNotification(note.id, note.title.ifBlank { "无标题备忘录" }, note.body)
-        dao.updateReminderDone(note.id, true)
+        if (showNotification(note.id, note.title.ifBlank { "无标题备忘录" }, note.body)) {
+            dao.updateReminderDone(note.id, true)
+        }
         return Result.success()
     }
 
-    private fun showNotification(noteId: Long, title: String, body: String) {
+    private fun showNotification(noteId: Long, title: String, body: String): Boolean {
         if (
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
 
         val manager = NotificationManagerCompat.from(applicationContext)
@@ -75,7 +76,10 @@ class NoteReminderWorker(
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .build()
 
-        manager.notify(noteId.toInt(), notification)
+        return runCatching {
+            manager.notify(noteId.toInt(), notification)
+            true
+        }.getOrDefault(false)
     }
 
     companion object {
