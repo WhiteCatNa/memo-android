@@ -25,7 +25,7 @@ flowchart TD
     Root --> Design["docs/design/figma-m3"]
     Design --> Tokens["tokens.json"]
     Design --> Frames["360x800 画板"]
-    Root --> Releases["releases/memoapp-1.2-release.apk"]
+    Root --> Releases["releases/memoapp-1.2.1-release.apk"]
     Root --> Audit["docs/audit/v1.2.md"]
 
     MemoApplication --> Database["AppDatabase.kt"]

@@ -20,13 +20,13 @@
 
 ## 下载
 
-当前版本 1.2。可直接安装的正式版 APK：
+当前版本 1.2.1。可直接安装的正式版 APK：
 
-- [memoapp-1.2-release.apk](releases/memoapp-1.2-release.apk)
+- [memoapp-1.2.1-release.apk](releases/memoapp-1.2.1-release.apk)
 
-下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 和 1.2 使用仓库里的 `signing/memo-release.keystore`，1.2 可以直接覆盖 1.1。
+下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 及之后使用仓库里的 `signing/memo-release.keystore`，1.2.1 可以直接覆盖 1.1 和 1.2。
 
-1.2 加上了备忘录分享，并修了待办和标签不刷新编辑时间、打开已删除笔记一直转圈、图片复制失败没提示，以及没发出通知却标成已提醒。记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。1.1 的审计在 [docs/audit/v1.1.md](docs/audit/v1.1.md)。
+1.2 加上了备忘录分享，并修了待办和标签不刷新编辑时间、打开已删除笔记一直转圈、图片复制失败没提示，以及没发出通知却标成已提醒。1.2.1 修了待办快速输入时丢字。记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。1.1 的审计在 [docs/audit/v1.1.md](docs/audit/v1.1.md)。
 
 ## 构建
 
@@ -37,7 +37,7 @@
 ./gradlew assembleRelease
 ```
 
-正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.2-release.apk`。
+正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.2.1-release.apk`。
 
 如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
 

@@ -457,6 +457,7 @@ private fun TodoRow(
     onDelete: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
+    var text by rememberSaveable(todo.id) { mutableStateOf(todo.text) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -469,8 +470,11 @@ private fun TodoRow(
             onCheckedChange = { onCheckedChange(it) },
         )
         BasicTextField(
-            value = todo.text,
-            onValueChange = onTextChange,
+            value = text,
+            onValueChange = {
+                text = it
+                onTextChange(it)
+            },
             modifier = Modifier.weight(1f),
             singleLine = true,
             textStyle = TextStyle(
@@ -482,7 +486,7 @@ private fun TodoRow(
             cursorBrush = SolidColor(scheme.primary),
             decorationBox = { inner ->
                 Box {
-                    if (todo.text.isEmpty()) {
+                    if (text.isEmpty()) {
                         Text(
                             text = "待办事项",
                             style = MaterialTheme.typography.bodyLarge,
