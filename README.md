@@ -20,17 +20,17 @@
 - 提醒可以选一小时后、今晚或明天早上
 - 跟随系统深色模式
 - 标题使用霞鹜文楷，正文使用系统无衬线字体
-- 顶栏、搜索、按钮、抽屉和临时面板使用液态玻璃；笔记卡片和正文保持实底
+- 顶栏、搜索、按钮、抽屉和临时面板是浮在内容上的液态玻璃透镜；笔记卡片和正文保持实底
 
 ## 下载
 
-当前版本 1.4。可直接安装的正式版 APK：
+当前版本 1.5。可直接安装的正式版 APK：
 
-- [memoapp-1.4-release.apk](releases/memoapp-1.4-release.apk)
+- [memoapp-1.5-release.apk](releases/memoapp-1.5-release.apk)
 
-下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 及之后使用仓库里的 `signing/memo-release.keystore`，1.4 可以直接覆盖 1.1 到 1.3。
+下载后在手机里打开即可安装。若系统提示“禁止未知来源”，在设置里允许该文件管理器安装应用。已经安装仓库里的 1.0 时，需要先卸载再安装：那份包的签名和后续版本不同，系统不会直接覆盖。1.1 及之后使用仓库里的 `signing/memo-release.keystore`，1.5 可以直接覆盖 1.1 到 1.4。
 
-1.4 把顶栏、搜索、新建按钮、撤销条、分类抽屉、溢出菜单和删除/提醒/标签面板做成液态玻璃。正文、待办和笔记卡片仍是实底。Android 12 及以上能看到背后内容的折射，更早版本用半透明底和亮边。打开笔记时，点中的卡片会展开成编辑页。1.3 的复制、撤销和快捷提醒都还在。1.2 的分享和审计记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。
+1.5 把控件层改成更接近苹果液态玻璃的透镜：半透明折射、上沿高光、投影，顶栏和搜索浮成胶囊。正文、待办和笔记卡片仍是实底。Android 12 及以上能看到背后内容的折射，更早版本用半透明底和亮边。1.2 的分享和审计记录在 [docs/audit/v1.2.md](docs/audit/v1.2.md)。
 
 ## 构建
 
@@ -41,7 +41,7 @@
 ./gradlew assembleRelease
 ```
 
-正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.4-release.apk`。
+正式版 APK 会生成到 `app/build/outputs/apk/release/`，仓库里也放了一份供下载：`releases/memoapp-1.5-release.apk`。
 
 如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
 

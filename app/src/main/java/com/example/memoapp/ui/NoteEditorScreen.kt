@@ -184,7 +184,7 @@ fun NoteEditorScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = statusTop + 64.dp),
+                                    .padding(top = statusTop + 72.dp),
                             ) {
                                 Text("正在打开备忘录")
                             }
@@ -193,7 +193,7 @@ fun NoteEditorScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = statusTop + 64.dp),
+                                    .padding(top = statusTop + 72.dp),
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text("这条备忘录不存在")
@@ -311,8 +311,9 @@ fun NoteEditorScreen(
                                             .fillMaxWidth()
                                             .padding(top = 12.dp, bottom = 24.dp),
                                         shape = RoundedCornerShape(28.dp),
-                                        tint = scheme.surface.copy(alpha = 0.72f),
+                                        tint = scheme.surface.copy(alpha = 0.55f),
                                         captureBlur = false,
+                                        shadowElevation = 8.dp,
                                     ) {
                                         ImageSection(
                                             images = noteWithTodos?.images.orEmpty().sortedBy { it.position },
@@ -398,7 +399,7 @@ fun NoteEditorScreen(
                     expanded = showMenu,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = statusTop + 52.dp, end = 8.dp),
+                        .padding(top = statusTop + 78.dp, end = 16.dp),
                 ) {
                     GlassMenuItem(
                         label = "分享",

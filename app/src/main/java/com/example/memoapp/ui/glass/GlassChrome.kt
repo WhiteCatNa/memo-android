@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
@@ -83,18 +84,22 @@ fun GlassTopBar(
     title: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    val blur = lerpDp(10.dp, 22.dp, scrollProgress)
-    val alpha = 0.42f + 0.22f * scrollProgress
+    val blur = lerpDp(4.dp, 8.dp, scrollProgress)
+    val alpha = 0.04f + 0.05f * scrollProgress
     GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(0.dp),
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
         tint = MaterialTheme.colorScheme.surface.copy(alpha = alpha),
         blurRadius = blur,
+        shadowElevation = 16.dp,
         content = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .windowInsetsPadding(WindowInsets.statusBars),
+                    .heightIn(min = 52.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 navigationIcon()
@@ -124,7 +129,9 @@ private fun GlassSnackbar(data: SnackbarData, bottomPadding: Dp) {
             .padding(bottom = bottomPadding)
             .fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        tint = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.55f),
+        tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.34f),
+        blurRadius = 24.dp,
+        shadowElevation = 18.dp,
         content = {
             Row(
                 modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -133,7 +140,7 @@ private fun GlassSnackbar(data: SnackbarData, bottomPadding: Dp) {
                 Text(
                     text = data.visuals.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
                 val action = data.visuals.actionLabel
@@ -157,11 +164,12 @@ fun GlassPill(
         modifier = modifier,
         shape = RoundedCornerShape(50),
         tint = if (emphasized) {
-            scheme.primary.copy(alpha = 0.90f)
+            scheme.primary.copy(alpha = 0.62f)
         } else {
-            scheme.surface.copy(alpha = 0.55f)
+            scheme.surface.copy(alpha = 0.16f)
         },
         captureBlur = false,
+        shadowElevation = 0.dp,
         pressedScale = true,
         onClick = onClick,
         content = {
@@ -217,8 +225,10 @@ fun GlassDialog(
             GlassSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MemoDialogShape,
-                tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.46f),
+                blurRadius = 28.dp,
                 layerZIndex = 2f,
+                shadowElevation = 24.dp,
                 content = {
                     Column(modifier = Modifier.padding(24.dp)) {
                         title()
@@ -269,9 +279,11 @@ fun GlassMenu(
     ) {
         GlassSurface(
             modifier = Modifier.width(IntrinsicSize.Max),
-            shape = RoundedCornerShape(24.dp),
-            tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(28.dp),
+            tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.38f),
+            blurRadius = 24.dp,
             layerZIndex = 2f,
+            shadowElevation = 18.dp,
             content = {
                 Column(modifier = Modifier.width(IntrinsicSize.Max)) {
                     content()

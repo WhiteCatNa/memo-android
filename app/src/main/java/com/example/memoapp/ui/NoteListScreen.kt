@@ -176,7 +176,9 @@ fun NoteListScreen(
                                 .navigationBarsPadding()
                                 .size(width = fabWidth, height = 56.dp),
                             shape = RoundedCornerShape(28.dp),
-                            tint = scheme.primary.copy(alpha = 0.78f),
+                            tint = scheme.primary.copy(alpha = 0.50f),
+                            blurRadius = 16.dp,
+                            shadowElevation = 14.dp,
                             pressedScale = true,
                             onClick = { viewModel.createNote(onOpenNote) },
                         ) {
@@ -218,7 +220,7 @@ fun NoteListScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(top = statusTop + 136.dp),
+                                    .padding(top = statusTop + 120.dp),
                             ) {
                                 EmptyState(
                                     hasQuery = query.isNotBlank(),
@@ -232,7 +234,7 @@ fun NoteListScreen(
                                 contentPadding = PaddingValues(
                                     start = 16.dp,
                                     end = 16.dp,
-                                    top = statusTop + 136.dp,
+                                    top = statusTop + 120.dp,
                                     bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -279,8 +281,9 @@ fun NoteListScreen(
                             .padding(top = 8.dp, bottom = 8.dp)
                             .fillMaxWidth(),
                         shape = MemoSearchShape,
-                        tint = scheme.surface.copy(alpha = 0.42f + 0.22f * glassScroll.progress),
-                        blurRadius = 10.dp + (12.dp * glassScroll.progress),
+                        tint = scheme.surface.copy(alpha = 0.04f + 0.05f * glassScroll.progress),
+                        blurRadius = 4.dp + (4.dp * glassScroll.progress),
+                        shadowElevation = 16.dp,
                     ) {
                         TextField(
                             value = query,
@@ -328,8 +331,10 @@ private fun MemoDrawer(
         GlassSurface(
             modifier = Modifier.fillMaxSize(),
             shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-            tint = scheme.surface.copy(alpha = 0.62f),
+            tint = scheme.surface.copy(alpha = 0.42f),
+            blurRadius = 28.dp,
             layerZIndex = 2f,
+            shadowElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -399,8 +404,9 @@ private fun DrawerItem(
         GlassSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
+            tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
             captureBlur = false,
+            shadowElevation = 0.dp,
             pressedScale = true,
             onClick = onClick,
         ) {
