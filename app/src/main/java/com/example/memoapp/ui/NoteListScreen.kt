@@ -1,5 +1,6 @@
 package com.example.memoapp.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -124,6 +125,10 @@ fun NoteListScreen(
         animationSpec = spring(dampingRatio = GlassMotion.Damping, stiffness = Spring.StiffnessMedium),
         label = "drawer-progress",
     )
+
+    BackHandler(enabled = drawerState.isOpen) {
+        scope.launch { drawerState.close() }
+    }
 
     LaunchedEffect(pendingDelete?.token) {
         val pending = pendingDelete ?: return@LaunchedEffect

@@ -1,5 +1,6 @@
 package com.example.memoapp.ui.glass
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,6 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -180,6 +183,7 @@ fun GlassDialog(
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable (() -> Unit)? = null,
 ) {
+    BackHandler(onBack = onDismissRequest)
     var entered by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { entered = true }
     val offset by animateFloatAsState(
@@ -264,11 +268,15 @@ fun GlassMenu(
             ),
     ) {
         GlassSurface(
-            modifier = Modifier.widthIn(min = 180.dp),
+            modifier = Modifier.width(IntrinsicSize.Max),
             shape = RoundedCornerShape(24.dp),
             tint = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
             layerZIndex = 2f,
-            content = content,
+            content = {
+                Column(modifier = Modifier.width(IntrinsicSize.Max)) {
+                    content()
+                }
+            },
         )
     }
 }
@@ -283,6 +291,7 @@ fun GlassMenuItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .widthIn(min = 180.dp)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,

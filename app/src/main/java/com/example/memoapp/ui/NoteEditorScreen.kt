@@ -1,6 +1,7 @@
 package com.example.memoapp.ui
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -136,6 +137,10 @@ fun NoteEditorScreen(
             }
         }
     }
+
+    val blockingOverlay = showDeleteDialog || showReminderDialog || showTagDialog
+    BackHandler(enabled = showMenu) { showMenu = false }
+    BackHandler(enabled = !showMenu && !blockingOverlay) { onBack() }
 
     LaunchedEffect(note?.id) {
         if (note != null && loadedNoteId != note.id) {
