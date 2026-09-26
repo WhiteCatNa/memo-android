@@ -14,7 +14,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -33,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.memoapp.data.TagEntity
+import com.example.memoapp.ui.glass.GlassDialog
 
 @Composable
 fun TagSection(
@@ -92,48 +94,11 @@ fun TagManagerDialog(
     var editingTag by remember { mutableStateOf<TagEntity?>(null) }
     var deletingTag by remember { mutableStateOf<TagEntity?>(null) }
 
-    editingTag?.let { tag ->
-        TagEditDialog(
-            title = "编辑标签",
-            initialName = tag.name,
-            initialIcon = tag.icon,
-            onDismiss = { editingTag = null },
-            onConfirm = { name, icon ->
-                editingTag = null
-                onUpdateTag(tag, name, icon)
-            },
-        )
-    }
-
-    deletingTag?.let { tag ->
-        AlertDialog(
-            onDismissRequest = { deletingTag = null },
-            shape = MemoDialogShape,
-            title = { Text("删除标签？") },
-            text = { Text("删除“${tag.icon} ${tag.name}”后，笔记不会被删除，只会移除这个标签。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        selectedIds = selectedIds - tag.id
-                        deletingTag = null
-                        onDeleteTag(tag)
-                    },
-                ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { deletingTag = null }) {
-                    Text("取消")
-                }
-            },
-        )
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = MemoDialogShape,
-        title = { Text("管理标签") },
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (editingTag == null && deletingTag == null) {
+            GlassDialog(
+                onDismissRequest = onDismiss,
+                title = { Text("管理标签") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
@@ -232,12 +197,49 @@ fun TagManagerDialog(
                 Text("保存")
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
-            }
-        },
-    )
+                dismissButton = {
+                    TextButton(onClick = onDismiss) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+        editingTag?.let { tag ->
+            TagEditDialog(
+                title = "编辑标签",
+                initialName = tag.name,
+                initialIcon = tag.icon,
+                onDismiss = { editingTag = null },
+                onConfirm = { name, icon ->
+                    editingTag = null
+                    onUpdateTag(tag, name, icon)
+                },
+            )
+        }
+        deletingTag?.let { tag ->
+            GlassDialog(
+                onDismissRequest = { deletingTag = null },
+                title = { Text("删除标签？") },
+                text = { Text("删除“${tag.icon} ${tag.name}”后，笔记不会被删除，只会移除这个标签。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            selectedIds = selectedIds - tag.id
+                            deletingTag = null
+                            onDeleteTag(tag)
+                        },
+                    ) {
+                        Text("删除", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deletingTag = null }) {
+                        Text("取消")
+                    }
+                },
+            )
+        }
+    }
 }
 
 @Composable
@@ -251,9 +253,8 @@ private fun TagEditDialog(
     var icon by remember(initialIcon) { mutableStateOf(initialIcon) }
     var name by remember(initialName) { mutableStateOf(initialName) }
 
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
-        shape = MemoDialogShape,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

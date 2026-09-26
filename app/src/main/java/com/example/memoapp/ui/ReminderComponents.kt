@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.memoapp.ui.glass.GlassDialog
+import com.example.memoapp.ui.glass.GlassPill
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,9 +68,8 @@ fun ReminderDialog(
         mutableStateOf(initialCalendar.get(Calendar.MINUTE).toString().padStart(2, '0'))
     }
 
-    AlertDialog(
+    GlassDialog(
         onDismissRequest = onDismiss,
-        shape = MemoDialogShape,
         title = { Text("设置提醒时间") },
         text = {
             val now = remember { Calendar.getInstance() }
@@ -81,17 +80,17 @@ fun ReminderDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AssistChip(
+                    GlassPill(
+                        label = "一小时后",
                         onClick = { onConfirm(ReminderPresets.oneHourLater(System.currentTimeMillis())) },
-                        label = { Text("一小时后") },
                     )
-                    AssistChip(
+                    GlassPill(
+                        label = ReminderPresets.eveningLabel(now),
                         onClick = { onConfirm(ReminderPresets.nextEvening(Calendar.getInstance())) },
-                        label = { Text(ReminderPresets.eveningLabel(now)) },
                     )
-                    AssistChip(
+                    GlassPill(
+                        label = "明天 09:00",
                         onClick = { onConfirm(ReminderPresets.tomorrowMorning(Calendar.getInstance())) },
-                        label = { Text("明天 09:00") },
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

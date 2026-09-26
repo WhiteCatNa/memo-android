@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.memoapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.3"
+        versionCode = 6
+        versionName = "1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -67,7 +67,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.ui:ui")
+    implementation("dev.chrisbanes.haze:haze:1.2.2")
     implementation("androidx.compose.ui:ui-tooling-preview")
 
     implementation("androidx.room:room-ktx:$roomVersion")
