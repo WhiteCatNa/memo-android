@@ -58,16 +58,20 @@ class MemoRepository(
     }
 
     suspend fun addTodo(noteId: Long) {
-        val now = System.currentTimeMillis()
-        dao.insertTodo(
-            TodoItemEntity(
-                noteId = noteId,
-                position = dao.maxTodoPosition(noteId) + 1,
-                createdAt = now,
-                updatedAt = now,
-            )
-        )
+        dao.insertTodoAtEnd(noteId)
     }
+
+    suspend fun applyAssistantChanges(
+        noteId: Long,
+        expectedTitle: String,
+        expectedBody: String,
+        replacementTitle: String?,
+        replacementBody: String?,
+        todoTexts: List<String>,
+        tagNames: List<String>,
+    ): Boolean = dao.applyAssistantChanges(
+        noteId, expectedTitle, expectedBody, replacementTitle, replacementBody, todoTexts, tagNames,
+    )
 
     suspend fun updateTodo(todo: TodoItemEntity, text: String = todo.text, isDone: Boolean = todo.isDone) {
         dao.updateTodo(
@@ -77,10 +81,24 @@ class MemoRepository(
                 updatedAt = System.currentTimeMillis(),
             )
         )
+        dao.touchNote(todo.noteId, System.currentTimeMillis())
+    }
+
+    suspend fun updateTodoText(todo: TodoItemEntity, text: String) {
+        val now = System.currentTimeMillis()
+        dao.updateTodoText(todo.id, text, now)
+        dao.touchNote(todo.noteId, now)
+    }
+
+    suspend fun setTodoDone(todo: TodoItemEntity, done: Boolean) {
+        val now = System.currentTimeMillis()
+        dao.updateTodoDone(todo.id, done, now)
+        dao.touchNote(todo.noteId, now)
     }
 
     suspend fun deleteTodo(todo: TodoItemEntity) {
         dao.deleteTodo(todo)
+        dao.touchNote(todo.noteId, System.currentTimeMillis())
     }
 
     suspend fun addImage(noteId: Long, uri: String) {

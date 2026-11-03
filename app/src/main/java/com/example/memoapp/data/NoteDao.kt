@@ -151,4 +151,61 @@ interface NoteDao {
             insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
         }
     }
+
+    @Query("UPDATE todo_items SET text = :text, updatedAt = :updatedAt WHERE id = :todoId")
+    suspend fun updateTodoText(todoId: Long, text: String, updatedAt: Long)
+
+    @Query("UPDATE todo_items SET isDone = :done, updatedAt = :updatedAt WHERE id = :todoId")
+    suspend fun updateTodoDone(todoId: Long, done: Boolean, updatedAt: Long)
+
+    @Query("SELECT * FROM todo_items WHERE noteId = :noteId ORDER BY position")
+    suspend fun getTodosForNote(noteId: Long): List<TodoItemEntity>
+
+    @Query("SELECT * FROM tags WHERE name = :name COLLATE NOCASE LIMIT 1")
+    suspend fun findTagByName(name: String): TagEntity?
+
+    @Transaction
+    suspend fun insertTodoAtEnd(noteId: Long, text: String = "") {
+        val now = System.currentTimeMillis()
+        insertTodo(TodoItemEntity(
+            noteId = noteId,
+            text = text,
+            position = maxTodoPosition(noteId) + 1,
+            createdAt = now,
+            updatedAt = now,
+        ))
+        touchNote(noteId, now)
+    }
+
+    @Transaction
+    suspend fun applyAssistantChanges(
+        noteId: Long,
+        expectedTitle: String,
+        expectedBody: String,
+        replacementTitle: String?,
+        replacementBody: String?,
+        todoTexts: List<String>,
+        tagNames: List<String>,
+    ): Boolean {
+        val current = getNote(noteId) ?: return false
+        if (current.title != expectedTitle || current.body != expectedBody) return false
+        val now = System.currentTimeMillis()
+        if (replacementTitle != null && replacementBody != null) {
+            updateNoteContent(noteId, replacementTitle, replacementBody, now)
+        }
+        val existingTodos = getTodosForNote(noteId).map { it.text.trim() }.toSet()
+        todoTexts.map { it.trim() }.filter { it.isNotEmpty() && it !in existingTodos }
+            .distinct().forEach { insertTodoAtEnd(noteId, it) }
+        tagNames.map { it.trim() }.filter { it.isNotEmpty() }.distinct().forEach { name ->
+            val tagId = findTagByName(name)?.id ?: insertTag(TagEntity(
+                name = name,
+                icon = TagEntity.DEFAULT_ICON,
+                createdAt = now,
+                updatedAt = now,
+            ))
+            insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+        }
+        touchNote(noteId, System.currentTimeMillis())
+        return true
+    }
 }

@@ -1,53 +1,49 @@
-# 备忘录安卓最小可用版
+# memo · 安卓笔记本
 
-一个本地优先的安卓备忘录最小可用版本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
+一个本地优先、界面简洁的安卓笔记本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
 
-## 功能
+## 笔记与整理
 
-- 新建、编辑、删除备忘录
-- 标题和正文自动保存
-- 搜索标题或正文
-- 置顶笔记，列表按置顶和最近编辑排序
-- 侧边抽屉筛选：全部、已置顶、有提醒、未分类、已归档和标签
-- 多标签管理，标签支持名称和 Emoji 图标
-- 归档和取消归档备忘录
-- 每条笔记可添加和删除图片，图片会复制到应用本地图片目录
-- 每条笔记内置待办清单
-- 单次提醒通知，通知点击回到对应笔记
-- 跟随系统深色模式
-- 内置中文手写风格字体
+- 新建、编辑、删除笔记，标题和正文自动保存
+- 搜索标题或正文；按置顶、提醒、未分类、归档和标签筛选
+- 标签支持名称与 Emoji；笔记支持图片附件、待办和单次提醒
+- 系统返回键回到列表；编辑工具栏提供常用入口
+- 提醒支持日期与时间选择，以及“一小时后”“明早 9 点”
+- 米白与低饱和绿的浅色界面，跟随系统的深色模式
+- 页面使用短暂淡入与轻微位移，列表使用原生条目动画；遵循系统动画时长设置
 
-## 构建
+## AI 助手
 
-本项目需要 JDK 17 和 Android SDK。当前目录已经包含 Gradle 包装脚本：
+在笔记编辑页点击右上角“AI 助手”，进入设置填写支持 **Chat Completions** 的 HTTPS 基础地址、模型名称和自己的 API 密钥。默认地址与模型是可修改的配置示例，不提供内置密钥。
 
-```sh
-./gradlew assembleDebug
-```
+- 生成摘要：预览后追加到正文
+- 润色文字：预览后替换标题与正文
+- 提取待办、建议标签：勾选需要的条目后批量添加
+- 复制结果、取消生成；摘要和润色应用后可从提示条撤销
+- 请求仅在点击具体 AI 功能后发出，仅包含本篇标题和正文，不发送图片
+- 应用前在数据库事务内核对原文，防止过期结果覆盖新内容；撤销同样核对当前内容
+- 密钥通过 Android Keystore 的 AES-GCM 加密，保存在 no-backup 目录，不进入笔记数据库或设备备份
+- HTTPS 校验、禁用重定向、超时、取消与响应大小限制；错误提示不会展示服务端原始错误正文
 
-如果本机 SDK 路径不是 `/Users/jiangzhiwei/Library/Android/sdk`，请在本地 `local.properties` 中调整：
+AI 需要联网和有效的服务配置，服务可能收费。单次最多处理 20,000 字；模型结果仍需用户核对。未配置时，所有本地笔记功能均可使用。
+
+## 构建与验证
+
+需要 JDK 17 和 Android SDK 35。通过 Android Studio 配置 SDK，或在本地忽略的 `local.properties` 中填写：
 
 ```properties
 sdk.dir=/path/to/Android/sdk
 ```
 
-## 测试
-
 ```sh
-./gradlew testDebugUnitTest
+./gradlew testDebugUnitTest assembleDebug assembleDebugAndroidTest
 ./gradlew connectedDebugAndroidTest
 ```
 
-`UiScreenshotTest` 会在模拟器中生成界面截图，输出路径为应用外部文件目录下的 `Pictures/screenshots/`。
+GitHub Actions 配置在 [.github/workflows/android.yml](.github/workflows/android.yml)。构建任务运行 JVM 测试并编译应用及测试 APK；模拟器任务运行 Room、ViewModel、AI 数据应用与界面导航测试，产出浅色/深色截图和测试报告。真实 AI 服务调用需另外用自己的配置验证，自动测试不使用真实密钥。
 
-当前项目路径包含中文字符时，`connectedDebugAndroidTest` 可能被 Android Gradle Plugin 的安装器误判测试 APK 路径。可以先构建测试包，再用 `adb install` 和 `am instrument` 手动运行。
+## 资源与维护
 
-## 资源说明
-
-- 背景图位于 `app/src/main/res/drawable-nodpi/memo_background.png`。
-- 手写字体位于 `app/src/main/res/font/lxgw_wenkai_regular.ttf`，来源为开源字体 LXGW WenKai。
-- 用户添加到笔记里的图片会复制到应用内部的 `files/note_images/` 目录，不依赖原相册文件权限。
-
-## 项目图
-
-文件关系图放在 [docs/diagrams/file-relationships.md](docs/diagrams/file-relationships.md)。后续任何文件职责、目录结构或调用关系变化，都要检查这张图是否需要同步更新。
+- 图片附件复制到应用内部的 `files/note_images/`，不依赖原相册的长期访问权限。
+- 原背景图和 LXGW WenKai 字体资源保留，新的主界面使用纯色背景与系统无衬线字体。
+- 文件职责和调用关系见 [文件关系图](docs/diagrams/file-relationships.md)；代码审查记录见 [五轮审查](docs/reviews/2026-11-03-redesign.md)。

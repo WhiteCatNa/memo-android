@@ -4,92 +4,108 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Environment
-import android.os.SystemClock
-import android.view.MotionEvent
+import androidx.activity.compose.setContent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.runBlocking
-import org.junit.Test
-import org.junit.runner.RunWith
+import com.example.memoapp.ai.AiSettingsStore
+import com.example.memoapp.ui.MemoApp
+import com.example.memoapp.ui.MemoViewModel
+import com.example.memoapp.ui.MemoViewModelFactory
+import com.example.memoapp.ui.theme.MemoAppTheme
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class UiScreenshotTest {
-    @Test
-    fun captureHandwritingLayout() {
-        val app = InstrumentationRegistry
-            .getInstrumentation()
-            .targetContext
-            .applicationContext as MemoApplication
+    @get:Rule val compose = createEmptyComposeRule()
 
+    @Test
+    fun captureMinimalLayoutAndVerifyPrimaryNavigation() {
+        val app = InstrumentationRegistry.getInstrumentation()
+            .targetContext.applicationContext as MemoApplication
+        AiSettingsStore(app).clear()
         runBlocking {
             app.database.clearAllTables()
-            app.repository.createNote().also { noteId ->
-                val tagId = app.repository.createTag("灵感", "✨")
-                app.repository.updateNoteContent(
-                    noteId = noteId,
-                    title = "今日灵感",
-                    body = "把零散想法写下来，晚一点再慢慢整理。\n手写体配上淡淡背景，会更像一本随身备忘录。",
-                )
-                app.repository.setPinned(noteId, true)
-                app.repository.replaceTagsForNote(noteId, listOf(tagId))
-                app.repository.addImage(
-                    noteId = noteId,
-                    uri = "android.resource://${app.packageName}/drawable/memo_background",
-                )
-                app.repository.addTodo(noteId)
-            }
+            val noteId = app.repository.createNote()
+            val tagId = app.repository.createTag("灵感", "✨")
+            app.repository.updateNoteContent(
+                noteId, "今日灵感", "把零散想法写下来，晚一点再慢慢整理。\n留白让思绪更清晰。",
+            )
+            app.repository.setPinned(noteId, true)
+            app.repository.replaceTagsForNote(noteId, listOf(tagId))
+            app.repository.addTodo(noteId)
         }
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            Thread.sleep(1_000)
+            waitForText("今日灵感")
+            scenario.onActivity { saveActivityScreenshot(it, "minimal-list.png") }
+            compose.onNodeWithText("今日灵感").performClick()
+            compose.onNodeWithContentDescription("正文").assertIsDisplayed()
+            compose.onNodeWithContentDescription("AI 助手").performClick()
+            waitForText("服务基础地址")
+            compose.onNodeWithText("服务基础地址").assertIsDisplayed()
+            compose.onNodeWithContentDescription("关闭 AI 助手").performClick()
+            compose.waitForIdle()
+            scenario.onActivity { saveActivityScreenshot(it, "minimal-editor.png") }
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitForText("全部笔记")
+            compose.onNodeWithContentDescription("搜索笔记").performTextInput("不存在的关键词")
+            waitForText("没有找到相关笔记")
+            compose.onNodeWithContentDescription("清空搜索").performClick()
+            waitForText("今日灵感")
+            compose.onNodeWithContentDescription("打开分类").performClick()
+            compose.onNodeWithText("我的标签").assertIsDisplayed()
+            scenario.onActivity { saveActivityScreenshot(it, "minimal-drawer.png") }
+            compose.onNodeWithText("已归档").performClick()
+            waitForText("从一个想法开始")
+
             scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "handwriting-layout-view.png")
+                val viewModel = ViewModelProvider(
+                    activity, MemoViewModelFactory(app),
+                )[MemoViewModel::class.java]
+                viewModel.setFilter(com.example.memoapp.data.NoteFilter.All)
+                activity.setContent {
+                    MemoAppTheme(darkTheme = true) {
+                        MemoApp(viewModel, initialNoteId = null, onRequestNotificationPermission = {})
+                    }
+                }
             }
-            tap(520f, 430f)
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            Thread.sleep(500)
-            scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "editor-layout-view.png")
-            }
-            tap(72f, 88f)
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            Thread.sleep(500)
-            tap(72f, 88f)
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            Thread.sleep(500)
-            scenario.onActivity { activity ->
-                saveActivityScreenshot(activity, "drawer-layout-view.png")
-            }
+            waitForText("今日灵感")
+            scenario.onActivity { saveActivityScreenshot(it, "minimal-list-dark.png") }
         }
     }
 
-    private fun tap(x: Float, y: Float) {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val downTime = SystemClock.uptimeMillis()
-        instrumentation.sendPointerSync(
-            MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0),
-        )
-        instrumentation.sendPointerSync(
-            MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, x, y, 0),
-        )
+    private fun waitForText(text: String) {
+        compose.waitUntil(timeoutMillis = 5_000) {
+            compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
     }
 
     private fun saveActivityScreenshot(activity: Activity, fileName: String) {
         val view = activity.window.decorView.rootView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         view.draw(Canvas(bitmap))
-
         val outputDir = File(
-            activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-            "screenshots",
+            activity.getExternalFilesDir(Environment.DIRECTORY_PICTURES), "screenshots",
         ).apply { mkdirs() }
-
         FileOutputStream(File(outputDir, fileName)).use { output ->
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
         }
+        bitmap.recycle()
     }
 }
