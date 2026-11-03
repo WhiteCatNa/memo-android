@@ -211,7 +211,7 @@ internal fun TagManagerDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onApply(selectedIds.filter { id -> allTags.any { it.id == id } }) }) {
+            Button(onClick = { onApply(selectedIds.toList()) }) {
                 Text("保存")
             }
         },

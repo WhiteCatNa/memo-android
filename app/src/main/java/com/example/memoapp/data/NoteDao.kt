@@ -147,8 +147,10 @@ interface NoteDao {
     @Transaction
     suspend fun replaceTagsForNote(noteId: Long, tagIds: List<Long>) {
         deleteTagsForNote(noteId)
-        tagIds.forEach { tagId ->
-            insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+        tagIds.distinct().forEach { tagId ->
+            if (getTag(tagId) != null) {
+                insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+            }
         }
     }
 

@@ -75,4 +75,11 @@ class AssistantChangesTest {
         assertTrue(updated.isDone)
         assertEquals("完整内容", updated.text)
     }
+
+    @Test fun tagSelectionUsesDatabaseStateInsteadOfStaleUiLists() = runBlocking {
+        val id = dao.insertNote(NoteEntity())
+        val created = dao.insertTag(TagEntity(name = "刚创建"))
+        dao.replaceTagsForNote(id, listOf(created, Long.MAX_VALUE))
+        assertEquals(listOf(created), dao.observeNoteWithTodos(id).first()!!.tags.map { it.id })
+    }
 }
