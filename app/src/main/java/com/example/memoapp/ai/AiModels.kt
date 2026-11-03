@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class AiSettings(
-    val baseUrl: String = "https://api.openai.com/v1",
+    val baseUrl: String = "https://mxzzz.xyz/v1",
     val model: String = "gpt-4.1-mini",
     val apiKey: String = "",
 ) {

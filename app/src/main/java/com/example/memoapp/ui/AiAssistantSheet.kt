@@ -305,7 +305,7 @@ private fun AiSettingsForm(
         value = baseUrl,
         onValueChange = { baseUrl = it },
         label = { Text("服务基础地址") },
-        placeholder = { Text("https://api.openai.com/v1") },
+        placeholder = { Text("https://mxzzz.xyz/v1") },
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         enabled = !busy,

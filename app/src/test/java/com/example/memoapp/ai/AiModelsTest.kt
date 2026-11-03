@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AiModelsTest {
-    private val settings = AiSettings(apiKey = "test-key-never-a-real-secret")
+    private val settings = AiSettings(baseUrl = "https://api.openai.com/v1", apiKey = "test-key-never-a-real-secret")
 
     @Test fun buildsEndpointsWithoutDuplicatingPaths() {
         assertEquals("https://api.openai.com/v1/chat/completions", settings.endpoint().toString())
