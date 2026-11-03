@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -87,6 +89,7 @@ internal fun NoteListScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val listState = rememberLazyListState()
     val createNote = { viewModel.createNote(onOpenNote) }
 
     ModalNavigationDrawer(
@@ -97,7 +100,10 @@ internal fun NoteListScreen(
                 tags = tags,
                 onSelectFilter = {
                     viewModel.setFilter(it)
-                    scope.launch { drawerState.close() }
+                    scope.launch {
+                        drawerState.close()
+                        listState.animateScrollToItem(0)
+                    }
                 },
             )
         },
@@ -139,103 +145,105 @@ internal fun NoteListScreen(
             containerColor = MaterialTheme.colorScheme.background,
         ) { padding ->
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
+                modifier = Modifier.fillMaxSize().padding(padding),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                Column(
+                LazyColumn(
+                    state = listState,
                     modifier = Modifier
                         .widthIn(max = 760.dp)
                         .fillMaxSize()
-                        .padding(horizontal = 24.dp),
+                        .testTag("note-list"),
+                    contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 112.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = if (selectedFilter.type == NoteFilterType.ALL) "全部笔记" else selectedFilter.title,
-                            style = MaterialTheme.typography.headlineLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${notes.size} 篇",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 6.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(20.dp))
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = viewModel::setSearchQuery,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { contentDescription = "搜索笔记" },
-                        singleLine = true,
-                        shape = MemoInputShape,
-                        placeholder = { Text("搜索标题或正文") },
-                        leadingIcon = {
-                            Icon(Icons.Outlined.Search, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                                    Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
-                                }
-                            }
-                        },
-                        colors = memoFieldColors(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(
-                            NoteFilter.All to Icons.Outlined.Description,
-                            NoteFilter.Pinned to Icons.Outlined.PushPin,
-                            NoteFilter.Reminders to Icons.Outlined.Alarm,
-                        ).forEach { (filter, icon) ->
-                            FilterChip(
-                                selected = selectedFilter.type == filter.type,
-                                onClick = { viewModel.setFilter(filter) },
-                                label = { Text(filter.title) },
-                                leadingIcon = {
-                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                                },
-                                shape = MemoCompactInputShape,
-                                colors = memoFilterColors(),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    if (notes.isEmpty()) {
-                        EmptyState(
-                            hasQuery = query.isNotBlank(),
-                            filterTitle = selectedFilter.title,
-                            onCreate = createNote,
-                            onClearQuery = { viewModel.setSearchQuery("") },
-                        )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 112.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            items(notes, key = { it.note.id }) { note ->
-                                NoteRow(
-                                    noteWithTags = note,
-                                    onClick = { onOpenNote(note.note.id) },
-                                    modifier = Modifier.animateItem(),
+                    item(key = "header") {
+                        Column {
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Text(
+                                    text = if (selectedFilter.type == NoteFilterType.ALL) "全部笔记" else selectedFilter.title,
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = "${notes.size} 篇",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 6.dp),
                                 )
                             }
+                            Spacer(Modifier.height(20.dp))
+                            OutlinedTextField(
+                                value = query,
+                                onValueChange = viewModel::setSearchQuery,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .semantics { contentDescription = "搜索笔记" },
+                                singleLine = true,
+                                shape = MemoInputShape,
+                                placeholder = { Text("搜索标题或正文") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.Search, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (query.isNotEmpty()) {
+                                        IconButton(onClick = { viewModel.setSearchQuery("") }) {
+                                            Icon(Icons.Outlined.Close, contentDescription = "清空搜索")
+                                        }
+                                    }
+                                },
+                                colors = memoFieldColors(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                listOf(
+                                    NoteFilter.All to Icons.Outlined.Description,
+                                    NoteFilter.Pinned to Icons.Outlined.PushPin,
+                                    NoteFilter.Reminders to Icons.Outlined.Alarm,
+                                ).forEach { (filter, icon) ->
+                                    FilterChip(
+                                        selected = selectedFilter.type == filter.type,
+                                        onClick = { viewModel.setFilter(filter) },
+                                        label = { Text(filter.title) },
+                                        leadingIcon = {
+                                            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        },
+                                        shape = MemoCompactInputShape,
+                                        colors = memoFilterColors(),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+        
+                        }
+                    }
+                    if (notes.isEmpty()) {
+                        item(key = "empty") {
+                            EmptyState(
+                                hasQuery = query.isNotBlank(),
+                                filterTitle = selectedFilter.title,
+                                onCreate = createNote,
+                                onClearQuery = { viewModel.setSearchQuery("") },
+                            )
+                        }
+                    } else {
+                        items(notes, key = { it.note.id }) { note ->
+                            NoteRow(
+                                noteWithTags = note,
+                                onClick = { onOpenNote(note.note.id) },
+                                modifier = Modifier.animateItem(),
+                            )
                         }
                     }
                 }
@@ -347,9 +355,8 @@ private fun EmptyState(
 ) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(top = 48.dp, bottom = 112.dp),
+            .fillMaxWidth()
+            .padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

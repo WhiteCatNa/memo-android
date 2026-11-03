@@ -42,7 +42,7 @@ flowchart TD
     Images --> LocalImages["files/note_images/"]
     Repository --> LocalImages
     CI[".github/workflows/android.yml"] --> JVM["AiModelsTest / AiClientTest / ReminderSchedulerTest"]
-    CI --> Device["AssistantChangesTest / NoteDaoTest / MemoViewModelTest / UiScreenshotTest"]
+    CI --> Device["AssistantChangesTest / NoteDaoTest / MemoViewModelTest / UiScreenshotTest / CompactLayoutTest"]
     Device --> DAO
     Device --> VM
     Device --> App
