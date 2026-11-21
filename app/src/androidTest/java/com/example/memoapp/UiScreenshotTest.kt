@@ -27,7 +27,7 @@ class UiScreenshotTest {
         runBlocking {
             app.database.clearAllTables()
             app.repository.createNote().also { noteId ->
-                val tagId = app.repository.createTag("灵感", "✨")
+                val tagId = app.repository.createTag("灵感")
                 app.repository.updateNoteContent(
                     noteId = noteId,
                     title = "今日灵感",

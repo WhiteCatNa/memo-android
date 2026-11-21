@@ -28,12 +28,12 @@ flowchart TD
     MemoApplication --> Repository["MemoRepository.kt"]
     MemoApplication --> Scheduler["AndroidReminderScheduler.kt"]
     MemoApplication --> ImageStorage["NoteImageStorage.kt"]
+    MemoApplication --> Preferences["MemoPreferences.kt (排序/视图持久化)"]
 
     MainActivity --> Theme["ui/theme/Theme.kt"]
     Theme --> Fonts
     MainActivity --> ViewModel["ui/MemoViewModel.kt"]
     MainActivity --> MemoAppRoot["ui/MemoApp.kt"]
-    MemoAppRoot --> Background
 
     MemoAppRoot --> ListScreen["ui/screen/NoteListScreen.kt"]
     MemoAppRoot --> EditorScreen["ui/screen/NoteEditorScreen.kt"]
@@ -49,9 +49,11 @@ flowchart TD
     Previews --> Theme
 
     ViewModel --> Repository
-    ViewModel --> FilterState["筛选、排序与分类计数状态"]
+    ViewModel --> Preferences
+    ViewModel --> FilterState["筛选、排序、视图与分类计数状态"]
     FilterState --> NoteFilter["data/NoteFilter.kt"]
     FilterState --> NoteSortOrder["data/NoteSortOrder.kt"]
+    FilterState --> NoteLayoutMode["data/NoteLayoutMode.kt"]
     FilterState --> NoteCounts["data/NoteCounts.kt"]
 
     Repository --> Dao["data/NoteDao.kt"]
@@ -60,7 +62,7 @@ flowchart TD
     Repository --> ImageStorage
     ImageStorage --> LocalImages
 
-    Database --> Migration["Room v1 -> v3 迁移"]
+    Database --> Migration["Room v1 -> v4 迁移 (含最近删除)"]
     Database --> Dao
     Database --> NoteEntity["NoteEntity.kt"]
     Database --> TodoEntity["TodoItemEntity.kt"]

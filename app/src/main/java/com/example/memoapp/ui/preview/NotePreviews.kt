@@ -16,13 +16,14 @@ import com.example.memoapp.data.NoteImageEntity
 import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TodoItemEntity
+import com.example.memoapp.ui.components.MinimalSearchBar
 import com.example.memoapp.ui.components.NoteRow
 import com.example.memoapp.ui.components.ReminderSummary
 import com.example.memoapp.ui.components.TodoRow
 import com.example.memoapp.ui.theme.MemoAppTheme
 
-@Preview(name = "Light - Note Card", showBackground = true)
-@Preview(name = "Dark - Note Card", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Preview(name = "Light - Minimal Note Card", showBackground = true)
+@Preview(name = "Dark - Minimal Note Card", showBackground = true, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 fun NoteRowPreview() {
     MemoAppTheme {
@@ -33,6 +34,10 @@ fun NoteRowPreview() {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            MinimalSearchBar(
+                query = "",
+                onQueryChange = {},
+            )
             NoteRow(
                 noteWithTags = NoteWithTags(
                     note = NoteEntity(
@@ -45,8 +50,8 @@ fun NoteRowPreview() {
                         reminderDone = false,
                     ),
                     tags = listOf(
-                        TagEntity(id = 1L, name = "灵感", icon = "✨"),
-                        TagEntity(id = 2L, name = "工作", icon = "💼"),
+                        TagEntity(id = 1L, name = "灵感"),
+                        TagEntity(id = 2L, name = "工作"),
                     ),
                     todos = listOf(
                         TodoItemEntity(id = 1L, noteId = 1L, text = "整理周报", isDone = true),

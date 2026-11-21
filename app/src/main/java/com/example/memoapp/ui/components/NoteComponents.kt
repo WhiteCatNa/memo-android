@@ -3,6 +3,7 @@ package com.example.memoapp.ui.components
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,27 +22,31 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Label
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,9 +59,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -83,17 +91,127 @@ private sealed interface ImageLoadState {
     data object Failed : ImageLoadState
 }
 
+/**
+ * 极简无重框搜索胶囊：以柔和底色与 1dp 细描边替代厚重 OutlinedTextField。
+ */
 @Composable
-fun EmptyState(hasQuery: Boolean, filterTitle: String) {
+fun MinimalSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String = "搜索标题、正文或待办",
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(46.dp),
+        shape = MemoPillShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Search,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(
+                    onClick = { onQueryChange("") },
+                    modifier = Modifier.size(28.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "清空搜索",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(
+    hasQuery: Boolean,
+    filterTitle: String,
+    isTrash: Boolean = false,
+) {
+    val icon: ImageVector = when {
+        hasQuery -> Icons.Outlined.Search
+        isTrash -> Icons.Outlined.DeleteOutline
+        else -> Icons.Outlined.Description
+    }
+    val headline = when {
+        hasQuery -> "未找到相关备忘录"
+        isTrash -> "最近删除为空"
+        else -> "此处尚无记录"
+    }
+    val subtitle = when {
+        hasQuery -> "尝试换一个关键词，或清空搜索条件"
+        isTrash -> "删除的备忘录会暂存于此，方便随时恢复"
+        else -> "当前分类：$filterTitle"
+    }
+
     Box(
         contentAlignment = Alignment.Center,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = 64.dp),
     ) {
-        Text(
-            text = if (hasQuery) "没有找到匹配的备忘录" else "$filterTitle 还没有备忘录",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.outline,
+            )
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            )
+        }
     }
 }
 
@@ -103,107 +221,107 @@ fun NoteRow(
     noteWithTags: NoteWithTags,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
+    compact: Boolean = false,
 ) {
     val note = noteWithTags.note
     val totalTodos = noteWithTags.todos.size
     val completedTodos = remember(noteWithTags.todos) { noteWithTags.todos.count { it.isDone } }
     val imageCount = noteWithTags.images.size
+    val metadataSegments = remember(note, totalTodos, completedTodos, imageCount) {
+        buildList {
+            if (note.deletedAt != null) {
+                add("删除于 ${formatShortTime(note.deletedAt)}")
+            } else {
+                add(formatShortTime(note.updatedAt))
+            }
+            if (totalTodos > 0) {
+                add("待办 $completedTodos/$totalTodos")
+            }
+            if (imageCount > 0) {
+                add("图片 $imageCount")
+            }
+            note.reminderAt?.let { reminderTime ->
+                add(if (note.reminderDone) "已提醒" else "提醒 ${formatShortTime(reminderTime)}")
+            }
+        }
+    }
 
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(MemoCardShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        shape = MemoCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (note.isPinned && !note.isTrashed) {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
         ),
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 14.dp else 18.dp,
+                vertical = if (compact) 14.dp else 16.dp,
+            ),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (note.isPinned) {
+                if (note.isPinned && !note.isTrashed) {
                     Icon(
-                        Icons.Filled.PushPin,
+                        imageVector = Icons.Filled.PushPin,
                         contentDescription = "已置顶",
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(14.dp),
                         tint = MaterialTheme.colorScheme.primary,
                     )
                 }
                 Text(
-                    text = note.title.ifBlank { "无标题备忘录" },
-                    style = MaterialTheme.typography.titleLarge,
+                    text = note.title.ifBlank { "无标题" },
+                    style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 28.sp,
-                    maxLines = 1,
+                    color = if (note.title.isBlank()) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                    maxLines = if (compact) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
             }
+
             if (note.body.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = note.body,
-                    style = MaterialTheme.typography.bodyLarge,
-                    lineHeight = 24.sp,
+                    style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (compact) 4 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+
             if (noteWithTags.tags.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 TagChipRow(tags = noteWithTags.tags)
             }
+
             Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "编辑于 ${formatShortTime(note.updatedAt)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (totalTodos > 0) {
-                    Text(
-                        text = "待办 $completedTodos/$totalTodos",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (completedTodos == totalTodos) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        },
-                    )
-                }
-                if (imageCount > 0) {
-                    Text(
-                        text = "图片 $imageCount",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
-                }
-                note.reminderAt?.let { reminderTime ->
-                    Text(
-                        text = if (note.reminderDone) {
-                            "已提醒 ${formatShortTime(reminderTime)}"
-                        } else {
-                            "提醒 ${formatShortTime(reminderTime)}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (note.reminderDone) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.primary
-                        },
-                    )
-                }
-            }
+            Text(
+                text = metadataSegments.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                maxLines = if (compact) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -213,6 +331,7 @@ fun ImageSection(
     images: List<NoteImageEntity>,
     onAddImage: () -> Unit,
     onDeleteImage: (NoteImageEntity) -> Unit,
+    readOnly: Boolean = false,
 ) {
     var previewImageUri by remember { mutableStateOf<String?>(null) }
 
@@ -223,12 +342,11 @@ fun ImageSection(
         )
     }
 
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MemoBodyInputShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-        ),
+        shape = MemoCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -237,27 +355,43 @@ fun ImageSection(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
-                    text = if (images.isEmpty()) "图片" else "图片 (${images.size})",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = if (images.isEmpty()) "图片" else "图片 · ${images.size}",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onAddImage) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Text("添加图片")
+                if (!readOnly) {
+                    TextButton(onClick = onAddImage) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.size(4.dp))
+                        Text("添加")
+                    }
                 }
             }
             if (images.isEmpty()) {
                 Text(
-                    text = "还没有添加图片",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "暂无图片附件",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 )
             } else {
                 images.forEach { image ->
                     NoteImagePreview(
                         image = image,
+                        readOnly = readOnly,
                         onPreview = { previewImageUri = image.uri },
                         onDelete = { onDeleteImage(image) },
                     )
@@ -270,6 +404,7 @@ fun ImageSection(
 @Composable
 private fun NoteImagePreview(
     image: NoteImageEntity,
+    readOnly: Boolean,
     onPreview: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -283,51 +418,56 @@ private fun NoteImagePreview(
         loadState = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MemoBodyInputShape,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
-        ),
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(188.dp)
+            .clip(MemoCompactInputShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .clickable(enabled = loadState is ImageLoadState.Loaded, onClick = onPreview),
     ) {
-        Column {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .clickable(enabled = loadState is ImageLoadState.Loaded, onClick = onPreview),
-            ) {
-                when (val state = loadState) {
-                    ImageLoadState.Loading -> {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
-                    }
-                    is ImageLoadState.Loaded -> {
-                        Image(
-                            bitmap = state.bitmap,
-                            contentDescription = "备忘录图片，点击全屏查看",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop,
-                        )
-                    }
-                    ImageLoadState.Failed -> {
-                        Text(
-                            text = "图片无法打开",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+        when (val state = loadState) {
+            ImageLoadState.Loading -> {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
+                )
             }
-            Row(
+            is ImageLoadState.Loaded -> {
+                Image(
+                    bitmap = state.bitmap,
+                    contentDescription = "备忘录图片，点击全屏查看",
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            ImageLoadState.Failed -> {
+                Text(
+                    text = "图片无法读取",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (!readOnly) {
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.End,
+                    .align(Alignment.TopEnd)
+                    .padding(10.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onDelete),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.56f),
             ) {
-                TextButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = null)
-                    Text("删除图片")
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "删除图片",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
             }
         }
@@ -356,12 +496,12 @@ private fun FullScreenImageDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f))
+                .background(Color.Black.copy(alpha = 0.94f))
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.Center,
         ) {
             when (val state = loadState) {
-                ImageLoadState.Loading -> CircularProgressIndicator(color = Color.White)
+                ImageLoadState.Loading -> CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                 is ImageLoadState.Loaded -> {
                     Image(
                         bitmap = state.bitmap,
@@ -373,7 +513,7 @@ private fun FullScreenImageDialog(
                     )
                 }
                 ImageLoadState.Failed -> {
-                    Text(text = "图片无法打开", color = Color.White)
+                    Text(text = "图片无法读取", color = Color.White)
                 }
             }
             IconButton(
@@ -383,7 +523,7 @@ private fun FullScreenImageDialog(
                     .padding(16.dp),
             ) {
                 Icon(
-                    imageVector = Icons.Default.Close,
+                    imageVector = Icons.Outlined.Close,
                     contentDescription = "关闭预览",
                     tint = Color.White,
                 )
@@ -396,15 +536,16 @@ private fun FullScreenImageDialog(
 fun TagSection(
     tags: List<TagEntity>,
     onManage: () -> Unit,
+    readOnly: Boolean = false,
 ) {
-    Card(
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onManage),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.84f),
-        ),
+            .clip(MemoCardShape)
+            .clickable(enabled = !readOnly, onClick = onManage),
+        shape = MemoCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -414,21 +555,29 @@ fun TagSection(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(Icons.AutoMirrored.Filled.Label, contentDescription = null)
+                Icon(
+                    imageVector = Icons.Outlined.Tag,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Text(
                     text = "标签",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onManage) {
-                    Text(if (tags.isEmpty()) "添加" else "管理")
+                if (!readOnly) {
+                    TextButton(onClick = onManage) {
+                        Text(if (tags.isEmpty()) "添加" else "管理")
+                    }
                 }
             }
             if (tags.isEmpty()) {
                 Text(
                     text = "未分类",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 )
             } else {
                 TagChipRow(tags = tags)
@@ -437,17 +586,27 @@ fun TagSection(
     }
 }
 
+/**
+ * 纯文字极简标签胶囊（零 Emoji），以轻盈柔底呈现分类信息。
+ */
 @Composable
 fun TagChipRow(tags: List<TagEntity>) {
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tags.forEach { tag ->
-            AssistChip(
-                onClick = {},
-                label = { Text("${tag.icon} ${tag.name}") },
-            )
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            ) {
+                Text(
+                    text = "# ${tag.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }
@@ -457,44 +616,50 @@ fun ReminderSummary(
     reminderAt: Long?,
     reminderDone: Boolean,
     onClick: () -> Unit,
+    readOnly: Boolean = false,
 ) {
-    Card(
+    val isActiveReminder = reminderAt != null && !reminderDone
+    Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.84f),
-        ),
+            .clip(MemoCardShape)
+            .clickable(enabled = !readOnly, onClick = onClick),
+        shape = MemoCardShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Alarm,
+                imageVector = Icons.Outlined.NotificationsNone,
                 contentDescription = null,
-                tint = if (reminderAt != null && !reminderDone) {
-                    MaterialTheme.colorScheme.primary
+                modifier = Modifier.size(18.dp),
+                tint = if (isActiveReminder) {
+                    MaterialTheme.colorScheme.tertiary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )
-            Column(Modifier.weight(1f)) {
-                Text("提醒", style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "提醒",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 Text(
                     text = when {
                         reminderAt == null -> "未设置"
-                        reminderDone -> "已提醒：${formatFullTime(reminderAt)}"
+                        reminderDone -> "已提醒 · ${formatFullTime(reminderAt)}"
                         else -> formatFullTime(reminderAt)
                     },
-                    style = MaterialTheme.typography.bodyLarge,
-                    lineHeight = 24.sp,
-                    color = if (reminderAt != null && !reminderDone) {
-                        MaterialTheme.colorScheme.primary
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isActiveReminder) {
+                        MaterialTheme.colorScheme.tertiary
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                     },
                 )
             }
@@ -503,9 +668,8 @@ fun ReminderSummary(
 }
 
 /**
- * 待办行组件：使用本地文本缓冲 + 300ms 防抖同步回 Room，
- * 避免中文输入法（IME）组合期间因数据库异步回流导致丢字或光标跳动；
- * 组件离开组合树时自动刷入最后一次未落盘修改。
+ * 极简待办行组件：使用无重框 BasicTextField + 300ms 本地防抖同步回 Room，
+ * 既保证中文输入法组合不丢字，又让待办清单呈现纸面清单般的纯净质感。
  */
 @Composable
 fun TodoRow(
@@ -518,6 +682,7 @@ fun TodoRow(
     onMoveUp: (() -> Unit)? = null,
     onMoveDown: (() -> Unit)? = null,
     onAddNext: (() -> Unit)? = null,
+    readOnly: Boolean = false,
 ) {
     var localText by remember(todo.id) { mutableStateOf(todo.text) }
     var lastCommittedText by remember(todo.id) { mutableStateOf(todo.text) }
@@ -546,58 +711,83 @@ fun TodoRow(
         }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Checkbox(
-            checked = todo.isDone,
-            onCheckedChange = onCheckedChange,
-        )
-        OutlinedTextField(
-            value = localText,
-            onValueChange = { localText = it },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 60.dp),
-            singleLine = true,
-            shape = MemoInputShape,
-            placeholder = { Text("待办事项") },
-            keyboardOptions = KeyboardOptions(
-                imeAction = if (onAddNext != null) ImeAction.Next else ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(
-                onNext = {
-                    if (localText != lastCommittedText) {
-                        lastCommittedText = localText
-                        latestOnTextChange(localText)
-                    }
-                    onAddNext?.invoke()
-                },
-            ),
-            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = 17.sp,
-                lineHeight = 24.sp,
-                textDecoration = if (todo.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                color = if (todo.isDone) {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-            ),
-        )
-        if (onMoveUp != null && onMoveDown != null && (canMoveUp || canMoveDown)) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(vertical = 2.dp),
+        ) {
+            Checkbox(
+                checked = todo.isDone,
+                onCheckedChange = if (readOnly) null else onCheckedChange,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = MaterialTheme.colorScheme.primary,
+                    checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                    uncheckedColor = MaterialTheme.colorScheme.outline,
+                ),
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                if (localText.isEmpty()) {
+                    Text(
+                        text = "待办事项",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    )
+                }
+                BasicTextField(
+                    value = localText,
+                    onValueChange = { if (!readOnly) localText = it },
+                    readOnly = readOnly,
+                    singleLine = true,
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        imeAction = if (onAddNext != null && !readOnly) ImeAction.Next else ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = {
+                            if (localText != lastCommittedText) {
+                                lastCommittedText = localText
+                                latestOnTextChange(localText)
+                            }
+                            onAddNext?.invoke()
+                        },
+                    ),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 23.sp,
+                        textDecoration = if (todo.isDone) TextDecoration.LineThrough else TextDecoration.None,
+                        color = if (todo.isDone) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (!readOnly && onMoveUp != null && onMoveDown != null && (canMoveUp || canMoveDown)) {
                 IconButton(
                     onClick = onMoveUp,
                     enabled = canMoveUp,
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowUp,
+                        imageVector = Icons.Outlined.KeyboardArrowUp,
                         contentDescription = "上移待办",
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
+                        tint = if (canMoveUp) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
                     )
                 }
                 IconButton(
@@ -606,16 +796,36 @@ fun TodoRow(
                     modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.KeyboardArrowDown,
+                        imageVector = Icons.Outlined.KeyboardArrowDown,
                         contentDescription = "下移待办",
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
+                        tint = if (canMoveDown) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                    )
+                }
+            }
+            if (!readOnly) {
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "删除待办",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     )
                 }
             }
         }
-        IconButton(onClick = onDelete) {
-            Icon(Icons.Default.Delete, contentDescription = "删除待办")
-        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(start = 48.dp),
+        )
     }
 }
 

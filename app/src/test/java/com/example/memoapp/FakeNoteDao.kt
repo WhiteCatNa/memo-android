@@ -38,7 +38,11 @@ internal class FakeNoteDao : NoteDao {
             val unescaped = unescapeLike(query)
             db.notes
                 .filter { note ->
-                    val archiveOk = if (filterType == 4) note.isArchived else !note.isArchived
+                    val lifecycleOk = when (filterType) {
+                        6 -> note.deletedAt != null
+                        4 -> note.deletedAt == null && note.isArchived
+                        else -> note.deletedAt == null && !note.isArchived
+                    }
                     val noteTags = db.crossRefs.filter { it.noteId == note.id }.map { it.tagId }.toSet()
                     val noteTodos = db.todos.filter { it.noteId == note.id }
                     val queryOk = unescaped.isEmpty() ||
@@ -52,11 +56,15 @@ internal class FakeNoteDao : NoteDao {
                         3 -> noteTags.isEmpty()
                         4 -> true
                         5 -> tagId != null && noteTags.contains(tagId)
+                        6 -> true
                         else -> false
                     }
-                    archiveOk && queryOk && filterOk
+                    lifecycleOk && queryOk && filterOk
                 }
-                .sortedWith(compareByDescending<NoteEntity> { it.isPinned }.thenByDescending { it.updatedAt })
+                .sortedWith(
+                    compareByDescending<NoteEntity> { it.isPinned }
+                        .thenByDescending { it.deletedAt ?: it.updatedAt },
+                )
                 .map { note ->
                     val tagIds = db.crossRefs.filter { it.noteId == note.id }.map { it.tagId }.toSet()
                     NoteWithTags(
@@ -76,19 +84,20 @@ internal class FakeNoteDao : NoteDao {
 
     override fun observeNoteCounts(): Flow<NoteCounts> =
         state.map { db ->
-            val active = db.notes.filter { !it.isArchived }
+            val active = db.notes.filter { it.deletedAt == null && !it.isArchived }
             NoteCounts(
                 allCount = active.size,
                 pinnedCount = active.count { it.isPinned },
                 remindersCount = active.count { it.reminderAt != null },
                 untaggedCount = active.count { note -> db.crossRefs.none { it.noteId == note.id } },
-                archivedCount = db.notes.count { it.isArchived },
+                archivedCount = db.notes.count { it.deletedAt == null && it.isArchived },
+                trashCount = db.notes.count { it.deletedAt != null },
             )
         }
 
     override fun observeTagsWithCount(): Flow<List<TagWithCount>> =
         state.map { db ->
-            val activeNoteIds = db.notes.filter { !it.isArchived }.map { it.id }.toSet()
+            val activeNoteIds = db.notes.filter { it.deletedAt == null && !it.isArchived }.map { it.id }.toSet()
             db.tags
                 .sortedByDescending { it.updatedAt }
                 .map { tag ->
@@ -129,6 +138,36 @@ internal class FakeNoteDao : NoteDao {
         updateNote(noteId) { it.copy(isArchived = isArchived, updatedAt = updatedAt) }
     }
 
+    override suspend fun moveToTrash(noteId: Long, deletedAt: Long, updatedAt: Long) {
+        updateNote(noteId) {
+            it.copy(
+                deletedAt = deletedAt,
+                isPinned = false,
+                reminderAt = null,
+                reminderDone = false,
+                updatedAt = updatedAt,
+            )
+        }
+    }
+
+    override suspend fun restoreFromTrash(noteId: Long, updatedAt: Long) {
+        updateNote(noteId) { it.copy(deletedAt = null, updatedAt = updatedAt) }
+    }
+
+    override suspend fun getTrashedNoteIds(): List<Long> =
+        state.value.notes.filter { it.deletedAt != null }.map { it.id }
+
+    override suspend fun deleteAllTrashedNotes() {
+        val current = state.value
+        val trashedIds = current.notes.filter { it.deletedAt != null }.map { it.id }.toSet()
+        state.value = current.copy(
+            notes = current.notes.filterNot { it.id in trashedIds },
+            todos = current.todos.filterNot { it.noteId in trashedIds },
+            images = current.images.filterNot { it.noteId in trashedIds },
+            crossRefs = current.crossRefs.filterNot { it.noteId in trashedIds }.toSet(),
+        )
+    }
+
     override suspend fun touchNote(noteId: Long, updatedAt: Long) {
         updateNote(noteId) { it.copy(updatedAt = updatedAt) }
     }
@@ -144,6 +183,11 @@ internal class FakeNoteDao : NoteDao {
     override suspend fun maxTodoPosition(noteId: Long): Int =
         state.value.todos.filter { it.noteId == noteId }.maxOfOrNull { it.position } ?: -1
 
+    override suspend fun getTodosForNote(noteId: Long): List<TodoItemEntity> =
+        state.value.todos
+            .filter { it.noteId == noteId }
+            .sortedWith(compareBy({ it.position }, { it.id }))
+
     override suspend fun insertTodo(todo: TodoItemEntity): Long {
         val id = if (todo.id > 0) todo.id else nextTodoId++
         state.value = state.value.copy(todos = state.value.todos + todo.copy(id = id))
@@ -156,8 +200,25 @@ internal class FakeNoteDao : NoteDao {
         )
     }
 
+    override suspend fun updateTodos(todos: List<TodoItemEntity>) {
+        val updatedById = todos.associateBy { it.id }
+        state.value = state.value.copy(
+            todos = state.value.todos.map { updatedById[it.id] ?: it },
+        )
+    }
+
     override suspend fun deleteTodo(todo: TodoItemEntity) {
         state.value = state.value.copy(todos = state.value.todos.filterNot { it.id == todo.id })
+    }
+
+    override suspend fun deleteCompletedTodos(noteId: Long): Int {
+        val current = state.value.todos
+        val remaining = current.filterNot { it.noteId == noteId && it.isDone }
+        val removed = current.size - remaining.size
+        if (removed > 0) {
+            state.value = state.value.copy(todos = remaining)
+        }
+        return removed
     }
 
     override suspend fun maxImagePosition(noteId: Long): Int =

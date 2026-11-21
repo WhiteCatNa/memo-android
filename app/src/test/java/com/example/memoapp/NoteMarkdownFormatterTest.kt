@@ -21,8 +21,8 @@ class NoteMarkdownFormatterTest {
             title = "周末采购",
             body = "顺路去超市买日用品。",
             tags = listOf(
-                TagEntity(id = 1, name = "生活", icon = "🏠"),
-                TagEntity(id = 2, name = "清单", icon = "📝"),
+                TagEntity(id = 1, name = "生活"),
+                TagEntity(id = 2, name = "清单"),
             ),
             todos = listOf(
                 TodoItemEntity(id = 2, noteId = 1, text = "牛奶", isDone = false, position = 1),
@@ -37,7 +37,7 @@ class NoteMarkdownFormatterTest {
         val expected = """
             # 周末采购
 
-            标签：🏠 生活 📝 清单
+            标签：#生活 #清单
 
             提醒：2026-11-22 09:30
 

@@ -46,10 +46,10 @@ class MemoViewModelTest {
     fun searchCanCombineWithTagFilter() = runBlocking {
         val dao = database.noteDao()
         val noteId = viewModelCreateNote("购物清单", "买牛奶和面包")
-        val tagId = dao.insertTag(com.example.memoapp.data.TagEntity(name = "生活", icon = "🏠"))
+        val tagId = dao.insertTag(com.example.memoapp.data.TagEntity(name = "生活"))
         dao.replaceTagsForNote(noteId, listOf(tagId))
 
-        viewModel.setFilter(NoteFilter.tag(com.example.memoapp.data.TagEntity(id = tagId, name = "生活", icon = "🏠")))
+        viewModel.setFilter(NoteFilter.tag(com.example.memoapp.data.TagEntity(id = tagId, name = "生活")))
         viewModel.setSearchQuery("牛奶")
 
         val notes = withTimeout(2_000) {

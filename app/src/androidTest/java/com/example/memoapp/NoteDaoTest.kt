@@ -98,7 +98,7 @@ class NoteDaoTest {
         val dao = database.noteDao()
         val workId = dao.insertNote(NoteEntity(title = "工作", updatedAt = 2L))
         val lifeId = dao.insertNote(NoteEntity(title = "生活", updatedAt = 1L))
-        val tagId = dao.insertTag(TagEntity(name = "项目", icon = "📌"))
+        val tagId = dao.insertTag(TagEntity(name = "项目"))
 
         dao.replaceTagsForNote(workId, listOf(tagId))
 
@@ -187,7 +187,7 @@ class NoteDaoTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
             .allowMainThreadQueries()
             .build()
         try {
@@ -195,6 +195,7 @@ class NoteDaoTest {
             val notes = dao.observeNotes("", NoteFilter.All.type.daoValue, null).first()
             assertEquals("旧笔记", notes.single().note.title)
             assertEquals(false, notes.single().note.isArchived)
+            assertEquals(null, notes.single().note.deletedAt)
             dao.insertImage(NoteImageEntity(noteId = notes.single().note.id, uri = "file:///tmp/migrated.image"))
             assertEquals("file:///tmp/migrated.image", requireNotNull(dao.observeNoteWithTodos(1).first()).images.single().uri)
         } finally {
