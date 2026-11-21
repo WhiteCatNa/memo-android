@@ -1,5 +1,7 @@
 package com.example.memoapp.ui.screen
 
+import android.content.Context
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
@@ -48,9 +51,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.memoapp.data.NoteMarkdownFormatter
 import com.example.memoapp.ui.MemoViewModel
 import com.example.memoapp.ui.components.ImageSection
 import com.example.memoapp.ui.components.MemoBodyInputShape
@@ -58,6 +63,7 @@ import com.example.memoapp.ui.components.MemoInputShape
 import com.example.memoapp.ui.components.ReminderSummary
 import com.example.memoapp.ui.components.TagSection
 import com.example.memoapp.ui.components.TodoRow
+import com.example.memoapp.ui.components.formatShortTime
 import com.example.memoapp.ui.dialogs.ReminderDialog
 import com.example.memoapp.ui.dialogs.TagManagerDialog
 
@@ -68,10 +74,11 @@ fun NoteEditorScreen(
     noteId: Long,
     isNewNote: Boolean,
     snackbarHostState: SnackbarHostState,
-    onShowMessage: (String) -> Unit,
+    onShowMessage: (String, String?, (() -> Unit)?) -> Unit,
     onBack: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
 ) {
+    val context = LocalContext.current
     val noteWithTodos by viewModel.observeNote(noteId).collectAsState(initial = null)
     val allTags by viewModel.tags.collectAsState()
     val note = noteWithTodos?.note
@@ -87,7 +94,7 @@ fun NoteEditorScreen(
             viewModel.importAndAddImage(
                 noteId = noteId,
                 sourceUri = uri.toString(),
-                onError = { onShowMessage("添加图片失败，请重试") },
+                onError = { onShowMessage("添加图片失败，请重试", null, null) },
             )
         }
     }
@@ -128,7 +135,7 @@ fun NoteEditorScreen(
                     onClick = {
                         showDeleteDialog = false
                         viewModel.deleteNote(noteId) {
-                            onShowMessage("已删除备忘录")
+                            onShowMessage("已删除备忘录", null, null)
                             onBack()
                         }
                     },
@@ -151,12 +158,12 @@ fun NoteEditorScreen(
             onConfirm = { reminderTime ->
                 showReminderDialog = false
                 viewModel.setReminder(noteId, reminderTime)
-                onShowMessage("已设置提醒")
+                onShowMessage("已设置提醒", null, null)
             },
             onClear = {
                 showReminderDialog = false
                 viewModel.setReminder(noteId, null)
-                onShowMessage("已清除提醒")
+                onShowMessage("已清除提醒", null, null)
             },
         )
     }
@@ -199,17 +206,36 @@ fun NoteEditorScreen(
                     IconButton(
                         onClick = {
                             note?.let { currentNote ->
+                                val markdown = NoteMarkdownFormatter.format(
+                                    title = title,
+                                    body = body,
+                                    tags = noteWithTodos?.tags.orEmpty(),
+                                    todos = noteWithTodos?.todos.orEmpty(),
+                                    reminderAt = currentNote.reminderAt,
+                                    reminderDone = currentNote.reminderDone,
+                                )
+                                shareNoteMarkdown(context, title.ifBlank { "无标题备忘录" }, markdown)
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = "分享 Markdown")
+                    }
+                    IconButton(
+                        onClick = {
+                            note?.let { currentNote ->
                                 val nextArchived = !currentNote.isArchived
                                 viewModel.setArchived(
                                     noteId = currentNote.id,
                                     archived = nextArchived,
                                     onArchived = {
-                                        onShowMessage("已移入归档")
+                                        onShowMessage("已移入归档", "撤销") {
+                                            viewModel.setArchived(currentNote.id, archived = false)
+                                        }
                                         onBack()
                                     },
                                 )
                                 if (!nextArchived) {
-                                    onShowMessage("已取消归档")
+                                    onShowMessage("已取消归档", null, null)
                                 }
                             }
                         },
@@ -224,7 +250,7 @@ fun NoteEditorScreen(
                             note?.let { currentNote ->
                                 val nextPinned = !currentNote.isPinned
                                 viewModel.setPinned(currentNote.id, nextPinned)
-                                onShowMessage(if (nextPinned) "已置顶" else "已取消置顶")
+                                onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
                             }
                         },
                     ) {
@@ -266,6 +292,9 @@ fun NoteEditorScreen(
             val sortedTodos = remember(noteWithTodos?.todos) {
                 noteWithTodos?.todos.orEmpty().sortedBy { it.position }
             }
+            val charCount = remember(title, body) {
+                title.count { !it.isWhitespace() } + body.count { !it.isWhitespace() }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -274,6 +303,33 @@ fun NoteEditorScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "字数 $charCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "更新于 ${formatShortTime(note.updatedAt)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (note.isArchived) {
+                            Text(
+                                text = "已归档",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
                 item {
                     OutlinedTextField(
                         value = title,
@@ -364,4 +420,13 @@ fun NoteEditorScreen(
             }
         }
     }
+}
+
+private fun shareNoteMarkdown(context: Context, subject: String, content: String) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+        putExtra(Intent.EXTRA_TEXT, content)
+    }
+    context.startActivity(Intent.createChooser(sendIntent, "分享备忘录"))
 }

@@ -2,6 +2,7 @@ package com.example.memoapp.ui.screen
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,10 +15,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -37,7 +42,10 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.memoapp.data.NoteCounts
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteFilterType
+import com.example.memoapp.data.NoteSortOrder
 import com.example.memoapp.data.TagWithCount
 import com.example.memoapp.ui.MemoViewModel
 import com.example.memoapp.ui.components.EmptyState
@@ -64,8 +73,10 @@ fun NoteListScreen(
     val tagsWithCount by viewModel.tagsWithCount.collectAsState()
     val noteCounts by viewModel.noteCounts.collectAsState()
     val selectedFilter by viewModel.selectedFilter.collectAsState()
+    val sortOrder by viewModel.sortOrder.collectAsState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var showSortMenu by remember { mutableStateOf(false) }
 
     // 侧边抽屉展开时优先响应系统返回键关闭抽屉，而不是直接退出应用
     BackHandler(enabled = drawerState.isOpen) {
@@ -102,10 +113,46 @@ fun NoteListScreen(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = selectedFilter.title,
+                                text = if (sortOrder == NoteSortOrder.UPDATED_DESC) {
+                                    selectedFilter.title
+                                } else {
+                                    "${selectedFilter.title} · ${sortOrder.label}"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                    },
+                    actions = {
+                        Box {
+                            IconButton(onClick = { showSortMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
+                                    contentDescription = "切换排序方式",
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                            ) {
+                                NoteSortOrder.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        trailingIcon = {
+                                            if (option == sortOrder) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "当前排序",
+                                                )
+                                            }
+                                        },
+                                        onClick = {
+                                            showSortMenu = false
+                                            viewModel.setSortOrder(option)
+                                        },
+                                    )
+                                }
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(

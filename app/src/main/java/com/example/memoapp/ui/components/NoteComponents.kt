@@ -43,7 +43,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -263,11 +262,13 @@ private fun NoteImagePreview(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    val loadState by produceState<ImageLoadState>(initialValue = ImageLoadState.Loading, image.uri) {
+    var loadState by remember(image.uri) { mutableStateOf<ImageLoadState>(ImageLoadState.Loading) }
+    LaunchedEffect(image.uri) {
+        loadState = ImageLoadState.Loading
         val decoded = withContext(Dispatchers.IO) {
             runCatching { decodeImageBitmap(context, image.uri) }.getOrNull()
         }
-        value = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
+        loadState = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
     }
 
     Card(
@@ -327,11 +328,13 @@ private fun FullScreenImageDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val loadState by produceState<ImageLoadState>(initialValue = ImageLoadState.Loading, uriString) {
+    var loadState by remember(uriString) { mutableStateOf<ImageLoadState>(ImageLoadState.Loading) }
+    LaunchedEffect(uriString) {
+        loadState = ImageLoadState.Loading
         val decoded = withContext(Dispatchers.IO) {
             runCatching { decodeImageBitmap(context, uriString, maxDimension = 2400) }.getOrNull()
         }
-        value = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
+        loadState = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
     }
 
     Dialog(

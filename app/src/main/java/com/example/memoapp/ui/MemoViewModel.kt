@@ -9,6 +9,7 @@ import com.example.memoapp.data.NoteCounts
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteFilterType
 import com.example.memoapp.data.NoteImageEntity
+import com.example.memoapp.data.NoteSortOrder
 import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.NoteWithTodos
 import com.example.memoapp.data.TagEntity
@@ -39,11 +40,13 @@ class MemoViewModel(
 ) : ViewModel() {
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(NoteFilter.All)
+    private val sortOrderState = MutableStateFlow(NoteSortOrder.UPDATED_DESC)
 
     private var pendingDraft: PendingNoteDraft? = null
     private var pendingSaveJob: Job? = null
 
     val searchQuery: StateFlow<String> = query
+    val sortOrder: StateFlow<NoteSortOrder> = sortOrderState
 
     val tags: StateFlow<List<TagEntity>> = repository.observeTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -72,6 +75,9 @@ class MemoViewModel(
         .flatMapLatest { (queryValue, filterValue) ->
             repository.observeNotes(queryValue, filterValue)
         }
+        .combine(sortOrderState) { items, order ->
+            order.sort(items)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun setSearchQuery(value: String) {
@@ -80,6 +86,10 @@ class MemoViewModel(
 
     fun setFilter(value: NoteFilter) {
         filter.value = value
+    }
+
+    fun setSortOrder(order: NoteSortOrder) {
+        sortOrderState.value = order
     }
 
     fun observeNote(noteId: Long): Flow<NoteWithTodos?> = repository.observeNoteWithTodos(noteId)

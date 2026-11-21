@@ -41,6 +41,13 @@ android {
     buildFeatures {
         compose = true
     }
+
+    bundle {
+        language {
+            // 应用内动态指定简体中文 Locale，关闭语言拆分避免 AAB 裁剪语言资源
+            enableSplit = false
+        }
+    }
 }
 
 dependencies {

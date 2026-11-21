@@ -6,6 +6,7 @@
 flowchart TD
     Root["项目根目录"]
 
+    Root --> CI["docs/ci/android-ci.yml (CI 模板)"]
     Root --> BuildConfig["构建配置"]
     BuildConfig --> Settings["settings.gradle.kts"]
     BuildConfig --> RootBuild["build.gradle.kts"]
@@ -42,11 +43,15 @@ flowchart TD
     EditorScreen --> Shapes
     EditorScreen --> TagDialog["ui/dialogs/TagDialogs.kt"]
     EditorScreen --> ReminderDialog["ui/dialogs/ReminderDialog.kt"]
+    EditorScreen --> MarkdownFormatter["data/NoteMarkdownFormatter.kt"]
     ReminderDialog --> TimeValidator["reminder/ReminderTimeValidator.kt"]
+    Previews["ui/preview/NotePreviews.kt"] --> Components
+    Previews --> Theme
 
     ViewModel --> Repository
-    ViewModel --> FilterState["筛选与分类计数状态"]
+    ViewModel --> FilterState["筛选、排序与分类计数状态"]
     FilterState --> NoteFilter["data/NoteFilter.kt"]
+    FilterState --> NoteSortOrder["data/NoteSortOrder.kt"]
     FilterState --> NoteCounts["data/NoteCounts.kt"]
 
     Repository --> Dao["data/NoteDao.kt"]
@@ -85,6 +90,8 @@ flowchart TD
     UnitTests --> ValidatorTest["ReminderTimeValidatorTest.kt"]
     UnitTests --> RepoTest["MemoRepositoryTest.kt"]
     UnitTests --> VmUnitTest["MemoViewModelUnitTest.kt"]
+    UnitTests --> SortTest["NoteSortOrderTest.kt"]
+    UnitTests --> MarkdownTest["NoteMarkdownFormatterTest.kt"]
     Tests --> AndroidTests["仪器测试 (src/androidTest)"]
     AndroidTests --> DaoTest["NoteDaoTest.kt"]
     AndroidTests --> ViewModelTest["MemoViewModelTest.kt"]
