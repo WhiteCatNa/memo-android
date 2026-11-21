@@ -1,0 +1,210 @@
+package com.example.memoapp.ui.dialogs
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.memoapp.reminder.ReminderTimeValidator
+import com.example.memoapp.reminder.ReminderValidationResult
+import com.example.memoapp.ui.components.MemoCompactInputShape
+import java.util.Calendar
+
+@Composable
+fun ReminderDialog(
+    initialReminderAt: Long?,
+    onDismiss: () -> Unit,
+    onConfirm: (Long) -> Unit,
+    onClear: () -> Unit,
+) {
+    val initialCalendar = remember(initialReminderAt) {
+        Calendar.getInstance().apply {
+            timeInMillis = initialReminderAt ?: ReminderTimeValidator.plusMinutes(60)
+        }
+    }
+    var year by rememberSaveable(initialReminderAt) {
+        mutableStateOf(initialCalendar.get(Calendar.YEAR).toString())
+    }
+    var month by rememberSaveable(initialReminderAt) {
+        mutableStateOf((initialCalendar.get(Calendar.MONTH) + 1).toString())
+    }
+    var day by rememberSaveable(initialReminderAt) {
+        mutableStateOf(initialCalendar.get(Calendar.DAY_OF_MONTH).toString())
+    }
+    var hour by rememberSaveable(initialReminderAt) {
+        mutableStateOf(initialCalendar.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0'))
+    }
+    var minute by rememberSaveable(initialReminderAt) {
+        mutableStateOf(initialCalendar.get(Calendar.MINUTE).toString().padStart(2, '0'))
+    }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    fun applyPreset(targetMillis: Long) {
+        val cal = Calendar.getInstance().apply { timeInMillis = targetMillis }
+        year = cal.get(Calendar.YEAR).toString()
+        month = (cal.get(Calendar.MONTH) + 1).toString()
+        day = cal.get(Calendar.DAY_OF_MONTH).toString()
+        hour = cal.get(Calendar.HOUR_OF_DAY).toString().padStart(2, '0')
+        minute = cal.get(Calendar.MINUTE).toString().padStart(2, '0')
+        errorMessage = null
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("设置提醒时间") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "可快速选择预设时间，或手动输入日期和时间",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    AssistChip(
+                        onClick = { applyPreset(ReminderTimeValidator.plusMinutes(15)) },
+                        label = { Text("15分钟后") },
+                    )
+                    AssistChip(
+                        onClick = { applyPreset(ReminderTimeValidator.plusMinutes(60)) },
+                        label = { Text("1小时后") },
+                    )
+                    AssistChip(
+                        onClick = { applyPreset(ReminderTimeValidator.tomorrowAt(hour = 9, minute = 0)) },
+                        label = { Text("明天 09:00") },
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField(
+                        value = year,
+                        onValueChange = {
+                            year = it.onlyDigits(4)
+                            errorMessage = null
+                        },
+                        label = "年",
+                        modifier = Modifier.weight(1.25f),
+                    )
+                    NumberField(
+                        value = month,
+                        onValueChange = {
+                            month = it.onlyDigits(2)
+                            errorMessage = null
+                        },
+                        label = "月",
+                        modifier = Modifier.weight(1f),
+                    )
+                    NumberField(
+                        value = day,
+                        onValueChange = {
+                            day = it.onlyDigits(2)
+                            errorMessage = null
+                        },
+                        label = "日",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField(
+                        value = hour,
+                        onValueChange = {
+                            hour = it.onlyDigits(2)
+                            errorMessage = null
+                        },
+                        label = "时",
+                        modifier = Modifier.weight(1f),
+                    )
+                    NumberField(
+                        value = minute,
+                        onValueChange = {
+                            minute = it.onlyDigits(2)
+                            errorMessage = null
+                        },
+                        label = "分",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                errorMessage?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when (
+                        val result = ReminderTimeValidator.parseAndValidate(
+                            yearText = year,
+                            monthText = month,
+                            dayText = day,
+                            hourText = hour,
+                            minuteText = minute,
+                        )
+                    ) {
+                        is ReminderValidationResult.Valid -> {
+                            errorMessage = null
+                            onConfirm(result.timeMillis)
+                        }
+                        is ReminderValidationResult.Invalid -> {
+                            errorMessage = result.message
+                        }
+                    }
+                },
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(onClick = onClear) {
+                    Text("清除")
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("取消")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun NumberField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        singleLine = true,
+        shape = MemoCompactInputShape,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text(label) },
+    )
+}
+
+private fun String.onlyDigits(maxLength: Int): String =
+    filter { it.isDigit() }.take(maxLength)

@@ -22,7 +22,21 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
 
     companion object {
-        fun create(context: Context): AppDatabase =
+        @Volatile
+        private var instance: AppDatabase? = null
+
+        /**
+         * 返回进程级 RoomDatabase 单例，确保 Application 与后台 Worker
+         * 共用同一 SQLite 连接池及 InvalidationTracker，避免句柄泄漏与 UI 状态不同步。
+         */
+        fun getInstance(context: Context): AppDatabase =
+            instance ?: synchronized(this) {
+                instance ?: buildDatabase(context).also { instance = it }
+            }
+
+        fun create(context: Context): AppDatabase = getInstance(context)
+
+        private fun buildDatabase(context: Context): AppDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 AppDatabase::class.java,

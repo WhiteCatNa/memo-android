@@ -16,4 +16,14 @@ data class NoteWithTags(
         ),
     )
     val tags: List<TagEntity>,
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "noteId",
+    )
+    val todos: List<TodoItemEntity> = emptyList(),
+    @Relation(
+        parentColumn = "id",
+        entityColumn = "noteId",
+    )
+    val images: List<NoteImageEntity> = emptyList(),
 )

@@ -25,10 +25,12 @@ class NoteReminderWorker(
         val noteId = inputData.getLong(KEY_NOTE_ID, -1L)
         if (noteId <= 0L) return Result.success()
 
-        val dao = AppDatabase.create(applicationContext).noteDao()
+        val dao = AppDatabase.getInstance(applicationContext).noteDao()
         val note = dao.getNote(noteId) ?: return Result.success()
         val reminderAt = note.reminderAt ?: return Result.success()
-        if (note.reminderDone || reminderAt > System.currentTimeMillis()) return Result.success()
+        if (note.reminderDone || note.isArchived || reminderAt > System.currentTimeMillis()) {
+            return Result.success()
+        }
 
         showNotification(note.id, note.title.ifBlank { "无标题备忘录" }, note.body)
         dao.updateReminderDone(note.id, true)

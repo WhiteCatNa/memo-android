@@ -21,8 +21,13 @@ interface NoteDao {
             )
             AND (
                 :query = ''
-                OR title LIKE '%' || :query || '%'
-                OR body LIKE '%' || :query || '%'
+                OR title LIKE '%' || :query || '%' ESCAPE '\'
+                OR body LIKE '%' || :query || '%' ESCAPE '\'
+                OR EXISTS (
+                    SELECT 1 FROM todo_items
+                    WHERE todo_items.noteId = notes.id
+                        AND todo_items.text LIKE '%' || :query || '%' ESCAPE '\'
+                )
             )
             AND (
                 :filterType = 0
@@ -53,6 +58,44 @@ interface NoteDao {
     @Transaction
     @Query("SELECT * FROM notes WHERE id = :noteId")
     fun observeNoteWithTodos(noteId: Long): Flow<NoteWithTodos?>
+
+    @Transaction
+    @Query("SELECT * FROM notes WHERE id = :noteId")
+    suspend fun getNoteWithTodos(noteId: Long): NoteWithTodos?
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN isArchived = 0 THEN 1 ELSE 0 END), 0) AS allCount,
+            COALESCE(SUM(CASE WHEN isArchived = 0 AND isPinned = 1 THEN 1 ELSE 0 END), 0) AS pinnedCount,
+            COALESCE(SUM(CASE WHEN isArchived = 0 AND reminderAt IS NOT NULL THEN 1 ELSE 0 END), 0) AS remindersCount,
+            COALESCE(
+                SUM(
+                    CASE WHEN isArchived = 0 AND NOT EXISTS (
+                        SELECT 1 FROM note_tags WHERE note_tags.noteId = notes.id
+                    ) THEN 1 ELSE 0 END
+                ),
+                0
+            ) AS untaggedCount,
+            COALESCE(SUM(CASE WHEN isArchived = 1 THEN 1 ELSE 0 END), 0) AS archivedCount
+        FROM notes
+        """
+    )
+    fun observeNoteCounts(): Flow<NoteCounts>
+
+    @Query(
+        """
+        SELECT
+            tags.*,
+            COUNT(notes.id) AS noteCount
+        FROM tags
+        LEFT JOIN note_tags ON tags.id = note_tags.tagId
+        LEFT JOIN notes ON note_tags.noteId = notes.id AND notes.isArchived = 0
+        GROUP BY tags.id
+        ORDER BY tags.updatedAt DESC
+        """
+    )
+    fun observeTagsWithCount(): Flow<List<TagWithCount>>
 
     @Query("SELECT * FROM notes WHERE id = :noteId")
     suspend fun getNote(noteId: Long): NoteEntity?
@@ -116,6 +159,9 @@ interface NoteDao {
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM note_images WHERE noteId = :noteId")
     suspend fun maxImagePosition(noteId: Long): Int
+
+    @Query("SELECT * FROM note_images WHERE noteId = :noteId ORDER BY position ASC")
+    suspend fun getImagesForNote(noteId: Long): List<NoteImageEntity>
 
     @Insert
     suspend fun insertImage(image: NoteImageEntity): Long
