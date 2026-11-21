@@ -19,13 +19,16 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-val MemoInputShape: Shape = CartesianCurveShape(22.dp)
-val MemoCompactInputShape: Shape = CartesianCurveShape(16.dp)
-val MemoBodyInputShape: Shape = CartesianCurveShape(20.dp)
+val MemoCardShape: Shape = CartesianCurveShape(16.dp)
+val MemoDialogShape: Shape = CartesianCurveShape(22.dp)
+val MemoPillShape: Shape = CartesianCurveShape(14.dp)
+val MemoInputShape: Shape = CartesianCurveShape(14.dp)
+val MemoCompactInputShape: Shape = CartesianCurveShape(12.dp)
+val MemoBodyInputShape: Shape = CartesianCurveShape(16.dp)
 
 /**
  * 基于超椭圆（Superellipse）曲线的连续圆角形状，
- * 视觉过渡比标准圆弧更柔和自然，贴合手写本风格。
+ * 视觉曲率过渡比标准圆弧更自然克制，强化卡片与浮层的精致感。
  */
 class CartesianCurveShape(
     private val radius: Dp,

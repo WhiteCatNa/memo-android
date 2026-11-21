@@ -11,12 +11,13 @@ data class NoteFilter(
         val Reminders = NoteFilter(NoteFilterType.REMINDERS)
         val Untagged = NoteFilter(NoteFilterType.UNTAGGED)
         val Archived = NoteFilter(NoteFilterType.ARCHIVED)
+        val Trash = NoteFilter(NoteFilterType.TRASH)
 
         fun tag(tag: TagEntity): NoteFilter =
             NoteFilter(
                 type = NoteFilterType.TAG,
                 tagId = tag.id,
-                title = "${tag.icon} ${tag.name}",
+                title = tag.name,
             )
     }
 }
@@ -28,4 +29,5 @@ enum class NoteFilterType(val daoValue: Int, val title: String) {
     UNTAGGED(3, "未分类"),
     ARCHIVED(4, "已归档"),
     TAG(5, "标签"),
+    TRASH(6, "最近删除"),
 }

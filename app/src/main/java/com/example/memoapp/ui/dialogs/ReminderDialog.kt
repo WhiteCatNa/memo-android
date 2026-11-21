@@ -1,15 +1,20 @@
 package com.example.memoapp.ui.dialogs
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import com.example.memoapp.reminder.ReminderTimeValidator
 import com.example.memoapp.reminder.ReminderValidationResult
 import com.example.memoapp.ui.components.MemoCompactInputShape
+import com.example.memoapp.ui.components.MemoDialogShape
 import java.util.Calendar
 
 @Composable
@@ -67,30 +73,29 @@ fun ReminderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("设置提醒时间") },
+        shape = MemoDialogShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("提醒时间") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "可快速选择预设时间，或手动输入日期和时间",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "选择快捷时间，或手动设定日期与时刻",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    AssistChip(
-                        onClick = { applyPreset(ReminderTimeValidator.plusMinutes(15)) },
-                        label = { Text("15分钟后") },
-                    )
-                    AssistChip(
-                        onClick = { applyPreset(ReminderTimeValidator.plusMinutes(60)) },
-                        label = { Text("1小时后") },
-                    )
-                    AssistChip(
-                        onClick = { applyPreset(ReminderTimeValidator.tomorrowAt(hour = 9, minute = 0)) },
-                        label = { Text("明天 09:00") },
-                    )
+                    PresetPill("15 分钟后") {
+                        applyPreset(ReminderTimeValidator.plusMinutes(15))
+                    }
+                    PresetPill("1 小时后") {
+                        applyPreset(ReminderTimeValidator.plusMinutes(60))
+                    }
+                    PresetPill("明天 09:00") {
+                        applyPreset(ReminderTimeValidator.tomorrowAt(hour = 9, minute = 0))
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField(
@@ -100,7 +105,7 @@ fun ReminderDialog(
                             errorMessage = null
                         },
                         label = "年",
-                        modifier = Modifier.weight(1.25f),
+                        modifier = Modifier.weight(1.3f),
                     )
                     NumberField(
                         value = month,
@@ -177,15 +182,37 @@ fun ReminderDialog(
         },
         dismissButton = {
             Row {
-                TextButton(onClick = onClear) {
-                    Text("清除")
+                if (initialReminderAt != null) {
+                    TextButton(onClick = onClear) {
+                        Text("清除", color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 TextButton(onClick = onDismiss) {
-                    Text("取消")
+                    Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
     )
+}
+
+@Composable
+private fun PresetPill(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+        )
+    }
 }
 
 @Composable
@@ -203,6 +230,10 @@ private fun NumberField(
         shape = MemoCompactInputShape,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         label = { Text(label) },
+        colors = OutlinedTextFieldDefaults.colors(
+            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+        ),
     )
 }
 

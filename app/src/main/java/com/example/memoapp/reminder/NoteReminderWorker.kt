@@ -28,7 +28,7 @@ class NoteReminderWorker(
         val dao = AppDatabase.getInstance(applicationContext).noteDao()
         val note = dao.getNote(noteId) ?: return Result.success()
         val reminderAt = note.reminderAt ?: return Result.success()
-        if (note.reminderDone || note.isArchived || reminderAt > System.currentTimeMillis()) {
+        if (note.reminderDone || note.isArchived || note.isTrashed || reminderAt > System.currentTimeMillis()) {
             return Result.success()
         }
 

@@ -16,8 +16,9 @@ interface NoteDao {
         """
         SELECT * FROM notes
         WHERE (
-                (:filterType = 4 AND isArchived = 1)
-                OR (:filterType != 4 AND isArchived = 0)
+                (:filterType = 6 AND deletedAt IS NOT NULL)
+                OR (:filterType = 4 AND deletedAt IS NULL AND isArchived = 1)
+                OR (:filterType != 4 AND :filterType != 6 AND deletedAt IS NULL AND isArchived = 0)
             )
             AND (
                 :query = ''
@@ -41,6 +42,7 @@ interface NoteDao {
                     )
                 )
                 OR :filterType = 4
+                OR :filterType = 6
                 OR (
                     :filterType = 5
                     AND EXISTS (
@@ -50,7 +52,7 @@ interface NoteDao {
                     )
                 )
             )
-        ORDER BY isPinned DESC, updatedAt DESC
+        ORDER BY isPinned DESC, COALESCE(deletedAt, updatedAt) DESC
         """
     )
     fun observeNotes(query: String, filterType: Int, tagId: Long?): Flow<List<NoteWithTags>>
@@ -66,18 +68,19 @@ interface NoteDao {
     @Query(
         """
         SELECT
-            COALESCE(SUM(CASE WHEN isArchived = 0 THEN 1 ELSE 0 END), 0) AS allCount,
-            COALESCE(SUM(CASE WHEN isArchived = 0 AND isPinned = 1 THEN 1 ELSE 0 END), 0) AS pinnedCount,
-            COALESCE(SUM(CASE WHEN isArchived = 0 AND reminderAt IS NOT NULL THEN 1 ELSE 0 END), 0) AS remindersCount,
+            COALESCE(SUM(CASE WHEN deletedAt IS NULL AND isArchived = 0 THEN 1 ELSE 0 END), 0) AS allCount,
+            COALESCE(SUM(CASE WHEN deletedAt IS NULL AND isArchived = 0 AND isPinned = 1 THEN 1 ELSE 0 END), 0) AS pinnedCount,
+            COALESCE(SUM(CASE WHEN deletedAt IS NULL AND isArchived = 0 AND reminderAt IS NOT NULL THEN 1 ELSE 0 END), 0) AS remindersCount,
             COALESCE(
                 SUM(
-                    CASE WHEN isArchived = 0 AND NOT EXISTS (
+                    CASE WHEN deletedAt IS NULL AND isArchived = 0 AND NOT EXISTS (
                         SELECT 1 FROM note_tags WHERE note_tags.noteId = notes.id
                     ) THEN 1 ELSE 0 END
                 ),
                 0
             ) AS untaggedCount,
-            COALESCE(SUM(CASE WHEN isArchived = 1 THEN 1 ELSE 0 END), 0) AS archivedCount
+            COALESCE(SUM(CASE WHEN deletedAt IS NULL AND isArchived = 1 THEN 1 ELSE 0 END), 0) AS archivedCount,
+            COALESCE(SUM(CASE WHEN deletedAt IS NOT NULL THEN 1 ELSE 0 END), 0) AS trashCount
         FROM notes
         """
     )
@@ -90,7 +93,7 @@ interface NoteDao {
             COUNT(notes.id) AS noteCount
         FROM tags
         LEFT JOIN note_tags ON tags.id = note_tags.tagId
-        LEFT JOIN notes ON note_tags.noteId = notes.id AND notes.isArchived = 0
+        LEFT JOIN notes ON note_tags.noteId = notes.id AND notes.isArchived = 0 AND notes.deletedAt IS NULL
         GROUP BY tags.id
         ORDER BY tags.updatedAt DESC
         """
@@ -122,6 +125,28 @@ interface NoteDao {
 
     @Query("UPDATE notes SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updateArchived(noteId: Long, isArchived: Boolean, updatedAt: Long)
+
+    @Query(
+        """
+        UPDATE notes
+        SET deletedAt = :deletedAt,
+            isPinned = 0,
+            reminderAt = NULL,
+            reminderDone = 0,
+            updatedAt = :updatedAt
+        WHERE id = :noteId
+        """
+    )
+    suspend fun moveToTrash(noteId: Long, deletedAt: Long, updatedAt: Long)
+
+    @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :updatedAt WHERE id = :noteId")
+    suspend fun restoreFromTrash(noteId: Long, updatedAt: Long)
+
+    @Query("SELECT id FROM notes WHERE deletedAt IS NOT NULL")
+    suspend fun getTrashedNoteIds(): List<Long>
+
+    @Query("DELETE FROM notes WHERE deletedAt IS NOT NULL")
+    suspend fun deleteAllTrashedNotes()
 
     @Query("UPDATE notes SET updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun touchNote(noteId: Long, updatedAt: Long)

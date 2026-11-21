@@ -6,7 +6,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * 将单条备忘录格式化为易读的 Markdown 文本，用于系统分享或外部导出。
+ * 将单条备忘录格式化为纯净易读的 Markdown 文本，用于系统分享或外部导出。
  */
 object NoteMarkdownFormatter {
     fun format(
@@ -23,7 +23,7 @@ object NoteMarkdownFormatter {
         sections += "# $cleanTitle"
 
         if (tags.isNotEmpty()) {
-            val tagLine = tags.joinToString(" ") { "${it.icon} ${it.name}" }
+            val tagLine = tags.joinToString(" ") { "#${it.name}" }
             sections += "标签：$tagLine"
         }
 

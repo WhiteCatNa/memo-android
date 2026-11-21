@@ -1,8 +1,8 @@
 package com.example.memoapp.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import androidx.room.ColumnInfo
 
 @Entity(tableName = "notes")
 data class NoteEntity(
@@ -15,4 +15,9 @@ data class NoteEntity(
     val reminderAt: Long? = null,
     val reminderDone: Boolean = false,
     @ColumnInfo(defaultValue = "0") val isArchived: Boolean = false,
-)
+    // 软删除时间戳：非空表示该笔记位于“最近删除”回收站中，可恢复或彻底删除
+    @ColumnInfo(defaultValue = "NULL") val deletedAt: Long? = null,
+) {
+    val isTrashed: Boolean
+        get() = deletedAt != null
+}

@@ -11,6 +11,7 @@ import com.example.memoapp.data.NoteCounts
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteFilterType
 import com.example.memoapp.data.NoteImageEntity
+import com.example.memoapp.data.NoteLayoutMode
 import com.example.memoapp.data.NoteSortOrder
 import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.NoteWithTodos
@@ -44,12 +45,14 @@ class MemoViewModel(
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(NoteFilter.All)
     private val sortOrderState = MutableStateFlow(preferences.getSortOrder())
+    private val layoutModeState = MutableStateFlow(preferences.getLayoutMode())
 
     private var pendingDraft: PendingNoteDraft? = null
     private var pendingSaveJob: Job? = null
 
     val searchQuery: StateFlow<String> = query
     val sortOrder: StateFlow<NoteSortOrder> = sortOrderState
+    val layoutMode: StateFlow<NoteLayoutMode> = layoutModeState
 
     val tags: StateFlow<List<TagEntity>> = repository.observeTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -61,7 +64,7 @@ class MemoViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /**
-     * 当当前筛选条件为某个标签时，自动与最新标签列表同步名称和图标，
+     * 当当前筛选条件为某个标签时，自动与最新标签列表同步名称，
      * 避免编辑标签后顶部标题和抽屉高亮仍显示旧名称。
      */
     val selectedFilter: StateFlow<NoteFilter> = combine(filter, tags) { currentFilter, tagList ->
@@ -78,8 +81,12 @@ class MemoViewModel(
         .flatMapLatest { (queryValue, filterValue) ->
             repository.observeNotes(queryValue, filterValue)
         }
-        .combine(sortOrderState) { items, order ->
-            order.sort(items)
+        .combine(combine(filter, sortOrderState) { f, s -> f to s }) { items, (currentFilter, order) ->
+            if (currentFilter.type == NoteFilterType.TRASH) {
+                items.sortedByDescending { it.note.deletedAt ?: it.note.updatedAt }
+            } else {
+                order.sort(items)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -94,6 +101,15 @@ class MemoViewModel(
     fun setSortOrder(order: NoteSortOrder) {
         sortOrderState.value = order
         preferences.setSortOrder(order)
+    }
+
+    fun setLayoutMode(mode: NoteLayoutMode) {
+        layoutModeState.value = mode
+        preferences.setLayoutMode(mode)
+    }
+
+    fun toggleLayoutMode() {
+        setLayoutMode(layoutModeState.value.toggled())
     }
 
     fun observeNote(noteId: Long): Flow<NoteWithTodos?> = repository.observeNoteWithTodos(noteId)
@@ -229,6 +245,38 @@ class MemoViewModel(
         }
     }
 
+    /**
+     * 移入“最近删除”回收站：先刷入挂起草稿，确保恢复后内容完整不丢失。
+     */
+    fun moveNoteToTrash(noteId: Long, onMoved: (() -> Unit)? = null) {
+        val draft = pendingDraft?.takeIf { it.noteId == noteId }
+        if (draft != null) {
+            pendingSaveJob?.cancel()
+            pendingSaveJob = null
+            pendingDraft = null
+        }
+        viewModelScope.launch {
+            if (draft != null) {
+                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
+            }
+            repository.moveNoteToTrash(noteId)
+            onMoved?.invoke()
+        }
+    }
+
+    /**
+     * 从“最近删除”回收站恢复指定备忘录。
+     */
+    fun restoreNote(noteId: Long, onRestored: (() -> Unit)? = null) {
+        viewModelScope.launch {
+            repository.restoreNoteFromTrash(noteId)
+            onRestored?.invoke()
+        }
+    }
+
+    /**
+     * 永久删除单条备忘录（不可恢复）。
+     */
     fun deleteNote(noteId: Long, onDeleted: () -> Unit) {
         if (pendingDraft?.noteId == noteId) {
             pendingSaveJob?.cancel()
@@ -238,6 +286,16 @@ class MemoViewModel(
         viewModelScope.launch {
             repository.deleteNote(noteId)
             onDeleted()
+        }
+    }
+
+    /**
+     * 一键清空“最近删除”回收站。
+     */
+    fun emptyTrash(onEmptied: ((Int) -> Unit)? = null) {
+        viewModelScope.launch {
+            val count = repository.emptyTrash()
+            onEmptied?.invoke(count)
         }
     }
 
@@ -291,14 +349,14 @@ class MemoViewModel(
         }
     }
 
-    fun createTag(name: String, icon: String, onCreated: ((Long) -> Unit)? = null) {
+    fun createTag(name: String, icon: String = TagEntity.DEFAULT_ICON, onCreated: ((Long) -> Unit)? = null) {
         if (name.isBlank()) return
         viewModelScope.launch {
             onCreated?.invoke(repository.createTag(name, icon))
         }
     }
 
-    fun updateTag(tag: TagEntity, name: String, icon: String) {
+    fun updateTag(tag: TagEntity, name: String, icon: String = TagEntity.DEFAULT_ICON) {
         if (name.isBlank()) return
         viewModelScope.launch {
             repository.updateTag(tag, name, icon)

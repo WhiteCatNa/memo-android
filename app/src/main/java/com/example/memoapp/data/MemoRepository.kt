@@ -57,8 +57,28 @@ class MemoRepository(
         }
     }
 
+    /**
+     * 软删除：将备忘录移入“最近删除”回收站，并同步取消其未触发提醒，
+     * 图片与待办数据均保留，便于用户在回收站内随时一键恢复。
+     */
+    suspend fun moveNoteToTrash(noteId: Long) {
+        val now = System.currentTimeMillis()
+        dao.moveToTrash(noteId = noteId, deletedAt = now, updatedAt = now)
+        reminderScheduler.cancel(noteId)
+    }
+
+    /**
+     * 从“最近删除”回收站恢复指定备忘录，保留其原有的正文、待办、图片与标签关联。
+     */
+    suspend fun restoreNoteFromTrash(noteId: Long) {
+        dao.restoreFromTrash(noteId = noteId, updatedAt = System.currentTimeMillis())
+    }
+
+    /**
+     * 永久删除单条备忘录并清理关联的本地图片与提醒任务。
+     */
     suspend fun deleteNote(noteId: Long) {
-        // 先收集关联图片路径，删库后再异步清理磁盘孤儿文件，避免文件泄漏
+        // 先收集关联图片路径，删库后再清理磁盘孤儿文件，避免文件泄漏
         val imageUris = dao.getImagesForNote(noteId).map { it.uri }
         dao.getNote(noteId)?.let { dao.deleteNote(it) }
         reminderScheduler.cancel(noteId)
@@ -66,7 +86,24 @@ class MemoRepository(
     }
 
     /**
-     * 当新建笔记完全为空（无标题、无正文、无待办、无图片、无标签、无提醒、未置顶未归档）时自动清理，
+     * 一键清空“最近删除”回收站，同步清理所有关联提醒与本地磁盘图片，返回清除的笔记数。
+     */
+    suspend fun emptyTrash(): Int {
+        val trashedIds = dao.getTrashedNoteIds()
+        if (trashedIds.isEmpty()) return 0
+        val imageUris = trashedIds.flatMap { noteId ->
+            dao.getImagesForNote(noteId).map { it.uri }
+        }
+        dao.deleteAllTrashedNotes()
+        trashedIds.forEach { reminderScheduler.cancel(it) }
+        if (imageUris.isNotEmpty()) {
+            imageStorage.deleteFiles(imageUris)
+        }
+        return trashedIds.size
+    }
+
+    /**
+     * 当新建笔记完全为空（无标题、无正文、无待办、无图片、无标签、无提醒、未置顶未归档未删除）时自动清理，
      * 避免用户误点新建后直接返回在列表残留大量空白条目。
      */
     suspend fun deleteIfBlankDraft(noteId: Long): Boolean {
@@ -76,6 +113,7 @@ class MemoRepository(
             note.body.isBlank() &&
             !note.isPinned &&
             !note.isArchived &&
+            !note.isTrashed &&
             note.reminderAt == null &&
             fullNote.todos.isEmpty() &&
             fullNote.images.isEmpty() &&
@@ -167,6 +205,7 @@ class MemoRepository(
                 body = source.note.body,
                 isPinned = false,
                 isArchived = false,
+                deletedAt = null,
                 createdAt = now,
                 updatedAt = now,
                 reminderAt = null,
@@ -235,23 +274,23 @@ class MemoRepository(
         imageStorage.deleteFile(image.uri)
     }
 
-    suspend fun createTag(name: String, icon: String): Long {
+    suspend fun createTag(name: String, icon: String = TagEntity.DEFAULT_ICON): Long {
         val now = System.currentTimeMillis()
         return dao.insertTag(
             TagEntity(
                 name = name.trim(),
-                icon = icon.trim().ifBlank { TagEntity.DEFAULT_ICON },
+                icon = icon.trim(),
                 createdAt = now,
                 updatedAt = now,
             )
         )
     }
 
-    suspend fun updateTag(tag: TagEntity, name: String, icon: String) {
+    suspend fun updateTag(tag: TagEntity, name: String, icon: String = TagEntity.DEFAULT_ICON) {
         dao.updateTag(
             tag.copy(
                 name = name.trim(),
-                icon = icon.trim().ifBlank { TagEntity.DEFAULT_ICON },
+                icon = icon.trim(),
                 updatedAt = System.currentTimeMillis(),
             )
         )
