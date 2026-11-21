@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.memoapp.MemoApplication
+import com.example.memoapp.data.InMemoryMemoPreferences
+import com.example.memoapp.data.MemoPreferences
 import com.example.memoapp.data.MemoRepository
 import com.example.memoapp.data.NoteCounts
 import com.example.memoapp.data.NoteFilter
@@ -37,10 +39,11 @@ private data class PendingNoteDraft(
 class MemoViewModel(
     private val repository: MemoRepository,
     private val saveDebounceMs: Long = DEFAULT_SAVE_DEBOUNCE_MS,
+    private val preferences: MemoPreferences = InMemoryMemoPreferences(),
 ) : ViewModel() {
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(NoteFilter.All)
-    private val sortOrderState = MutableStateFlow(NoteSortOrder.UPDATED_DESC)
+    private val sortOrderState = MutableStateFlow(preferences.getSortOrder())
 
     private var pendingDraft: PendingNoteDraft? = null
     private var pendingSaveJob: Job? = null
@@ -90,6 +93,7 @@ class MemoViewModel(
 
     fun setSortOrder(order: NoteSortOrder) {
         sortOrderState.value = order
+        preferences.setSortOrder(order)
     }
 
     fun observeNote(noteId: Long): Flow<NoteWithTodos?> = repository.observeNoteWithTodos(noteId)
@@ -97,6 +101,21 @@ class MemoViewModel(
     fun createNote(onCreated: (Long) -> Unit) {
         viewModelScope.launch {
             onCreated(repository.createNote())
+        }
+    }
+
+    fun duplicateNote(noteId: Long, onDuplicated: (Long) -> Unit) {
+        val draft = pendingDraft?.takeIf { it.noteId == noteId }
+        if (draft != null) {
+            pendingSaveJob?.cancel()
+            pendingSaveJob = null
+            pendingDraft = null
+        }
+        viewModelScope.launch {
+            if (draft != null) {
+                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
+            }
+            repository.duplicateNote(noteId)?.let(onDuplicated)
         }
     }
 
@@ -240,6 +259,19 @@ class MemoViewModel(
         }
     }
 
+    fun deleteCompletedTodos(noteId: Long, onRemoved: ((Int) -> Unit)? = null) {
+        viewModelScope.launch {
+            val count = repository.deleteCompletedTodos(noteId)
+            onRemoved?.invoke(count)
+        }
+    }
+
+    fun moveTodo(noteId: Long, todoId: Long, moveUp: Boolean) {
+        viewModelScope.launch {
+            repository.moveTodo(noteId, todoId, moveUp)
+        }
+    }
+
     fun addImage(noteId: Long, uri: String) {
         viewModelScope.launch {
             repository.addImage(noteId, uri)
@@ -298,5 +330,8 @@ class MemoViewModelFactory(
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        MemoViewModel(application.repository) as T
+        MemoViewModel(
+            repository = application.repository,
+            preferences = application.preferences,
+        ) as T
 }

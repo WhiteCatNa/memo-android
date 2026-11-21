@@ -13,6 +13,7 @@ import java.util.UUID
  */
 interface NoteImageStorage {
     suspend fun copyFromUri(noteId: Long, sourceUri: String): String
+    suspend fun duplicateForNote(targetNoteId: Long, existingUri: String): String
     suspend fun deleteFile(uriString: String)
     suspend fun deleteFiles(uriStrings: List<String>)
 }
@@ -22,6 +23,7 @@ interface NoteImageStorage {
  */
 object NoOpNoteImageStorage : NoteImageStorage {
     override suspend fun copyFromUri(noteId: Long, sourceUri: String): String = sourceUri
+    override suspend fun duplicateForNote(targetNoteId: Long, existingUri: String): String = existingUri
     override suspend fun deleteFile(uriString: String) = Unit
     override suspend fun deleteFiles(uriStrings: List<String>) = Unit
 }
@@ -57,6 +59,25 @@ class AndroidNoteImageStorage(
                 }
                 throw t
             }
+        }
+
+    override suspend fun duplicateForNote(targetNoteId: Long, existingUri: String): String =
+        withContext(Dispatchers.IO) {
+            val parsed = runCatching { Uri.parse(existingUri) }.getOrNull()
+            if (parsed?.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                val sourceFile = File(parsed.path!!)
+                if (sourceFile.exists()) {
+                    val uniqueSuffix = UUID.randomUUID().toString().substring(0, 8)
+                    val target = File(
+                        imageDir,
+                        "note_${targetNoteId}_${System.currentTimeMillis()}_$uniqueSuffix.image",
+                    )
+                    sourceFile.copyTo(target, overwrite = false)
+                    return@withContext Uri.fromFile(target).toString()
+                }
+            }
+            // 非 file 协议（如 android.resource://）保留原 URI
+            existingUri
         }
 
     override suspend fun deleteFile(uriString: String) {

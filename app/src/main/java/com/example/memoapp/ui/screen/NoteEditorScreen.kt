@@ -14,18 +14,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Archive
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unarchive
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -75,6 +79,7 @@ fun NoteEditorScreen(
     isNewNote: Boolean,
     snackbarHostState: SnackbarHostState,
     onShowMessage: (String, String?, (() -> Unit)?) -> Unit,
+    onOpenNote: (Long) -> Unit,
     onBack: () -> Unit,
     onRequestNotificationPermission: () -> Unit,
 ) {
@@ -88,6 +93,7 @@ fun NoteEditorScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -140,7 +146,7 @@ fun NoteEditorScreen(
                         }
                     },
                 ) {
-                    Text("删除")
+                    Text("删除", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -203,6 +209,7 @@ fun NoteEditorScreen(
                     }
                 },
                 actions = {
+                    // 高频操作保留在外层，低频操作收入更多菜单，避免窄屏设备挤压标题空间
                     IconButton(
                         onClick = {
                             note?.let { currentNote ->
@@ -222,53 +229,95 @@ fun NoteEditorScreen(
                     }
                     IconButton(
                         onClick = {
-                            note?.let { currentNote ->
-                                val nextArchived = !currentNote.isArchived
-                                viewModel.setArchived(
-                                    noteId = currentNote.id,
-                                    archived = nextArchived,
-                                    onArchived = {
-                                        onShowMessage("已移入归档", "撤销") {
-                                            viewModel.setArchived(currentNote.id, archived = false)
-                                        }
-                                        onBack()
-                                    },
-                                )
-                                if (!nextArchived) {
-                                    onShowMessage("已取消归档", null, null)
-                                }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (note?.isArchived == true) Icons.Default.Unarchive else Icons.Default.Archive,
-                            contentDescription = if (note?.isArchived == true) "取消归档" else "归档",
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            note?.let { currentNote ->
-                                val nextPinned = !currentNote.isPinned
-                                viewModel.setPinned(currentNote.id, nextPinned)
-                                onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (note?.isPinned == true) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (note?.isPinned == true) "取消置顶" else "置顶",
-                        )
-                    }
-                    IconButton(
-                        onClick = {
                             onRequestNotificationPermission()
                             showReminderDialog = true
                         },
                     ) {
                         Icon(Icons.Default.Alarm, contentDescription = "设置提醒")
                     }
-                    IconButton(onClick = { showDeleteDialog = true }) {
-                        Icon(Icons.Default.Delete, contentDescription = "删除")
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "更多操作")
+                        }
+                        DropdownMenu(
+                            expanded = showMoreMenu,
+                            onDismissRequest = { showMoreMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (note?.isPinned == true) "取消置顶" else "置顶备忘录") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (note?.isPinned == true) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    note?.let { currentNote ->
+                                        val nextPinned = !currentNote.isPinned
+                                        viewModel.setPinned(currentNote.id, nextPinned)
+                                        onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("复制一份") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null)
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    note?.let { currentNote ->
+                                        viewModel.duplicateNote(currentNote.id) { duplicatedId ->
+                                            onShowMessage("已复制备忘录，正在打开副本", null, null)
+                                            onOpenNote(duplicatedId)
+                                        }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (note?.isArchived == true) "取消归档" else "移入归档") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (note?.isArchived == true) Icons.Default.Unarchive else Icons.Default.Archive,
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    note?.let { currentNote ->
+                                        val nextArchived = !currentNote.isArchived
+                                        viewModel.setArchived(
+                                            noteId = currentNote.id,
+                                            archived = nextArchived,
+                                            onArchived = {
+                                                onShowMessage("已移入归档", "撤销") {
+                                                    viewModel.setArchived(currentNote.id, archived = false)
+                                                }
+                                                onBack()
+                                            },
+                                        )
+                                        if (!nextArchived) {
+                                            onShowMessage("已取消归档", null, null)
+                                        }
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("删除备忘录", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showDeleteDialog = true
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -290,8 +339,9 @@ fun NoteEditorScreen(
                 noteWithTodos?.images.orEmpty().sortedBy { it.position }
             }
             val sortedTodos = remember(noteWithTodos?.todos) {
-                noteWithTodos?.todos.orEmpty().sortedBy { it.position }
+                noteWithTodos?.todos.orEmpty().sortedWith(compareBy({ it.position }, { it.id }))
             }
+            val completedTodoCount = remember(sortedTodos) { sortedTodos.count { it.isDone } }
             val charCount = remember(title, body) {
                 title.count { !it.isWhitespace() } + body.count { !it.isWhitespace() }
             }
@@ -321,11 +371,18 @@ fun NoteEditorScreen(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        if (note.isPinned) {
+                            Text(
+                                text = "已置顶",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                         if (note.isArchived) {
                             Text(
                                 text = "已归档",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.tertiary,
                             )
                         }
                     }
@@ -395,23 +452,41 @@ fun NoteEditorScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = if (sortedTodos.isEmpty()) "待办清单" else "待办清单 (${sortedTodos.count { it.isDone }}/${sortedTodos.size})",
+                            text = if (sortedTodos.isEmpty()) "待办清单" else "待办清单 ($completedTodoCount/${sortedTodos.size})",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f),
                         )
+                        if (completedTodoCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.deleteCompletedTodos(noteId) { removed ->
+                                        if (removed > 0) {
+                                            onShowMessage("已清除 $removed 条已完成待办", null, null)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text("清除已完成")
+                            }
+                        }
                         TextButton(onClick = { viewModel.addTodo(noteId) }) {
                             Icon(Icons.Default.Add, contentDescription = null)
                             Text("添加")
                         }
                     }
                 }
-                items(sortedTodos, key = { it.id }) { todo ->
+                itemsIndexed(sortedTodos, key = { _, item -> item.id }) { index, todo ->
                     TodoRow(
                         todo = todo,
                         onTextChange = { viewModel.updateTodo(todo, text = it) },
                         onCheckedChange = { viewModel.updateTodo(todo, isDone = it) },
                         onDelete = { viewModel.deleteTodo(todo) },
+                        canMoveUp = index > 0,
+                        canMoveDown = index < sortedTodos.lastIndex,
+                        onMoveUp = { viewModel.moveTodo(noteId, todo.id, moveUp = true) },
+                        onMoveDown = { viewModel.moveTodo(noteId, todo.id, moveUp = false) },
+                        onAddNext = { viewModel.addTodo(noteId) },
                     )
                 }
                 item {

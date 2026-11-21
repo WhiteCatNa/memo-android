@@ -115,6 +115,101 @@ class MemoRepository(
         dao.touchNote(todo.noteId, System.currentTimeMillis())
     }
 
+    /**
+     * 一键清除指定笔记中所有已完成待办项，返回清除条数。
+     */
+    suspend fun deleteCompletedTodos(noteId: Long): Int {
+        val removed = dao.deleteCompletedTodos(noteId)
+        if (removed > 0) {
+            dao.touchNote(noteId, System.currentTimeMillis())
+        }
+        return removed
+    }
+
+    /**
+     * 调整待办项上下顺序：重新规范化所有待办的连续 position 并交换目标与相邻项，
+     * 避免历史数据存在重复或跳号 position 时交换失效。
+     */
+    suspend fun moveTodo(noteId: Long, todoId: Long, moveUp: Boolean): Boolean {
+        val ordered = dao.getTodosForNote(noteId).toMutableList()
+        val index = ordered.indexOfFirst { it.id == todoId }
+        if (index < 0) return false
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in ordered.indices) return false
+
+        val moved = ordered.removeAt(index)
+        ordered.add(targetIndex, moved)
+
+        val now = System.currentTimeMillis()
+        val reindexed = ordered.mapIndexed { pos, item ->
+            if (item.position != pos) item.copy(position = pos, updatedAt = now) else item
+        }
+        dao.updateTodos(reindexed)
+        dao.touchNote(noteId, now)
+        return true
+    }
+
+    /**
+     * 复制一条完整备忘录（包含标题、正文、待办清单、标签及独立拷贝的图片副本），
+     * 副本默认取消置顶、不归档、不继承旧提醒，适合将常用模板一键复用。
+     */
+    suspend fun duplicateNote(noteId: Long): Long? {
+        val source = dao.getNoteWithTodos(noteId) ?: return null
+        val now = System.currentTimeMillis()
+        val newTitle = if (source.note.title.isBlank()) {
+            ""
+        } else {
+            "${source.note.title.trim()}（副本）"
+        }
+        val newNoteId = dao.insertNote(
+            NoteEntity(
+                title = newTitle,
+                body = source.note.body,
+                isPinned = false,
+                isArchived = false,
+                createdAt = now,
+                updatedAt = now,
+                reminderAt = null,
+                reminderDone = false,
+            ),
+        )
+
+        source.todos.sortedBy { it.position }.forEachIndexed { index, todo ->
+            dao.insertTodo(
+                TodoItemEntity(
+                    noteId = newNoteId,
+                    text = todo.text,
+                    isDone = todo.isDone,
+                    position = index,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+
+        if (source.tags.isNotEmpty()) {
+            dao.replaceTagsForNote(newNoteId, source.tags.map { it.id }.distinct())
+        }
+
+        source.images.sortedBy { it.position }.forEachIndexed { index, image ->
+            val copiedUri = runCatching {
+                imageStorage.duplicateForNote(newNoteId, image.uri)
+            }.getOrNull()
+            if (copiedUri != null) {
+                dao.insertImage(
+                    NoteImageEntity(
+                        noteId = newNoteId,
+                        uri = copiedUri,
+                        position = index,
+                        createdAt = now,
+                    ),
+                )
+            }
+        }
+
+        return newNoteId
+    }
+
     suspend fun addImage(noteId: Long, uri: String) {
         val now = System.currentTimeMillis()
         dao.insertImage(

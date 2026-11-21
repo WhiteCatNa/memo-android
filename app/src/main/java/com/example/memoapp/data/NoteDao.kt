@@ -148,14 +148,23 @@ interface NoteDao {
     @Query("SELECT COALESCE(MAX(position), -1) FROM todo_items WHERE noteId = :noteId")
     suspend fun maxTodoPosition(noteId: Long): Int
 
+    @Query("SELECT * FROM todo_items WHERE noteId = :noteId ORDER BY position ASC, id ASC")
+    suspend fun getTodosForNote(noteId: Long): List<TodoItemEntity>
+
     @Insert
     suspend fun insertTodo(todo: TodoItemEntity): Long
 
     @Update
     suspend fun updateTodo(todo: TodoItemEntity)
 
+    @Update
+    suspend fun updateTodos(todos: List<TodoItemEntity>)
+
     @Delete
     suspend fun deleteTodo(todo: TodoItemEntity)
+
+    @Query("DELETE FROM todo_items WHERE noteId = :noteId AND isDone = 1")
+    suspend fun deleteCompletedTodos(noteId: Long): Int
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM note_images WHERE noteId = :noteId")
     suspend fun maxImagePosition(noteId: Long): Int

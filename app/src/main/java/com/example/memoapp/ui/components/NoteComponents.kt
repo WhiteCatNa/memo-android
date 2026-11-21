@@ -3,9 +3,11 @@ package com.example.memoapp.ui.components
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,12 +22,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -54,6 +60,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,10 +97,12 @@ fun EmptyState(hasQuery: Boolean, filterTitle: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun NoteRow(
     noteWithTags: NoteWithTags,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val note = noteWithTags.note
     val totalTodos = noteWithTags.todos.size
@@ -103,7 +112,10 @@ fun NoteRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
@@ -501,6 +513,11 @@ fun TodoRow(
     onTextChange: (String) -> Unit,
     onCheckedChange: (Boolean) -> Unit,
     onDelete: () -> Unit,
+    canMoveUp: Boolean = false,
+    canMoveDown: Boolean = false,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
+    onAddNext: (() -> Unit)? = null,
 ) {
     var localText by remember(todo.id) { mutableStateOf(todo.text) }
     var lastCommittedText by remember(todo.id) { mutableStateOf(todo.text) }
@@ -531,7 +548,7 @@ fun TodoRow(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Checkbox(
@@ -547,6 +564,18 @@ fun TodoRow(
             singleLine = true,
             shape = MemoInputShape,
             placeholder = { Text("待办事项") },
+            keyboardOptions = KeyboardOptions(
+                imeAction = if (onAddNext != null) ImeAction.Next else ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onNext = {
+                    if (localText != lastCommittedText) {
+                        lastCommittedText = localText
+                        latestOnTextChange(localText)
+                    }
+                    onAddNext?.invoke()
+                },
+            ),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
                 fontSize = 17.sp,
                 lineHeight = 24.sp,
@@ -558,6 +587,32 @@ fun TodoRow(
                 },
             ),
         )
+        if (onMoveUp != null && onMoveDown != null && (canMoveUp || canMoveDown)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                IconButton(
+                    onClick = onMoveUp,
+                    enabled = canMoveUp,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "上移待办",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onMoveDown,
+                    enabled = canMoveDown,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "下移待办",
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
         IconButton(onClick = onDelete) {
             Icon(Icons.Default.Delete, contentDescription = "删除待办")
         }

@@ -87,6 +87,7 @@ fun MemoApp(
             NoteListScreen(
                 viewModel = viewModel,
                 snackbarHostState = snackbarHostState,
+                onShowMessage = showMessage,
                 onOpenNote = { noteId, isNew ->
                     selectedNoteId = noteId
                     isSelectedNoteNew = isNew
@@ -99,6 +100,10 @@ fun MemoApp(
                 isNewNote = isSelectedNoteNew,
                 snackbarHostState = snackbarHostState,
                 onShowMessage = showMessage,
+                onOpenNote = { targetId ->
+                    selectedNoteId = targetId
+                    isSelectedNoteNew = false
+                },
                 onBack = {
                     selectedNoteId = null
                     isSelectedNoteNew = false

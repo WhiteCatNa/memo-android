@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -36,6 +37,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
@@ -54,6 +56,7 @@ import com.example.memoapp.data.NoteCounts
 import com.example.memoapp.data.NoteFilter
 import com.example.memoapp.data.NoteFilterType
 import com.example.memoapp.data.NoteSortOrder
+import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.TagWithCount
 import com.example.memoapp.ui.MemoViewModel
 import com.example.memoapp.ui.components.EmptyState
@@ -66,6 +69,7 @@ import kotlinx.coroutines.launch
 fun NoteListScreen(
     viewModel: MemoViewModel,
     snackbarHostState: SnackbarHostState,
+    onShowMessage: (String, String?, (() -> Unit)?) -> Unit,
     onOpenNote: (Long, Boolean) -> Unit,
 ) {
     val notes by viewModel.notes.collectAsState()
@@ -77,10 +81,102 @@ fun NoteListScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var showSortMenu by remember { mutableStateOf(false) }
+    var actionTargetNote by remember { mutableStateOf<NoteWithTags?>(null) }
+    var deletingTargetNote by remember { mutableStateOf<NoteWithTags?>(null) }
 
     // 侧边抽屉展开时优先响应系统返回键关闭抽屉，而不是直接退出应用
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
+    }
+
+    actionTargetNote?.let { target ->
+        val note = target.note
+        AlertDialog(
+            onDismissRequest = { actionTargetNote = null },
+            title = { Text(note.title.ifBlank { "无标题备忘录" }) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            actionTargetNote = null
+                            val nextPinned = !note.isPinned
+                            viewModel.setPinned(note.id, nextPinned)
+                            onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (note.isPinned) "取消置顶" else "置顶备忘录")
+                    }
+                    TextButton(
+                        onClick = {
+                            actionTargetNote = null
+                            viewModel.duplicateNote(note.id) {
+                                onShowMessage("已创建备忘录副本", null, null)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("复制一份")
+                    }
+                    TextButton(
+                        onClick = {
+                            actionTargetNote = null
+                            val nextArchived = !note.isArchived
+                            viewModel.setArchived(note.id, nextArchived)
+                            if (nextArchived) {
+                                onShowMessage("已移入归档", "撤销") {
+                                    viewModel.setArchived(note.id, archived = false)
+                                }
+                            } else {
+                                onShowMessage("已取消归档", null, null)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (note.isArchived) "取消归档" else "移入归档")
+                    }
+                    TextButton(
+                        onClick = {
+                            actionTargetNote = null
+                            deletingTargetNote = target
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("删除备忘录", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionTargetNote = null }) {
+                    Text("关闭")
+                }
+            },
+        )
+    }
+
+    deletingTargetNote?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deletingTargetNote = null },
+            title = { Text("删除备忘录？") },
+            text = { Text("将永久删除“${target.note.title.ifBlank { "无标题备忘录" }}”及其关联图片，无法恢复。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deletingTargetNote = null
+                        viewModel.deleteNote(target.note.id) {
+                            onShowMessage("已删除备忘录", null, null)
+                        }
+                    },
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingTargetNote = null }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 
     ModalNavigationDrawer(
@@ -208,6 +304,7 @@ fun NoteListScreen(
                             NoteRow(
                                 noteWithTags = note,
                                 onClick = { onOpenNote(note.note.id, false) },
+                                onLongClick = { actionTargetNote = note },
                             )
                         }
                         item {
