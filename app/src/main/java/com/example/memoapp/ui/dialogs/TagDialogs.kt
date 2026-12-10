@@ -2,6 +2,8 @@ package com.example.memoapp.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +51,7 @@ fun TagManagerDialog(
     onCreateTag: (String, String, ((Long) -> Unit)?) -> Unit,
     onUpdateTag: (TagEntity, String, String) -> Unit,
     onDeleteTag: (TagEntity) -> Unit,
+    manageOnly: Boolean = false,
 ) {
     var selectedIds by remember(selectedTags) {
         mutableStateOf(selectedTags.map { it.id }.toSet())
@@ -56,17 +59,26 @@ fun TagManagerDialog(
     var newName by remember { mutableStateOf("") }
     var editingTag by remember { mutableStateOf<TagEntity?>(null) }
     var deletingTag by remember { mutableStateOf<TagEntity?>(null) }
+    val duplicateNewName = remember(newName, allTags) {
+        val trimmed = newName.trim()
+        trimmed.isNotEmpty() && allTags.any { it.name.trim().equals(trimmed, ignoreCase = true) }
+    }
 
     editingTag?.let { tag ->
+        val existingOtherNames = remember(allTags, tag.id) {
+            allTags.filter { it.id != tag.id }.map { it.name.trim().lowercase() }.toSet()
+        }
         TagEditDialog(
             title = "重命名标签",
             initialName = tag.name,
+            existingLowerNames = existingOtherNames,
             onDismiss = { editingTag = null },
             onConfirm = { name ->
                 editingTag = null
                 onUpdateTag(tag, name, TagEntity.DEFAULT_ICON)
             },
         )
+        return
     }
 
     deletingTag?.let { tag ->
@@ -74,7 +86,8 @@ fun TagManagerDialog(
             onDismissRequest = { deletingTag = null },
             shape = MemoDialogShape,
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("删除标签") },
+            icon = { Icon(Icons.Outlined.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
+            title = { Text("删除标签？") },
             text = {
                 Text(
                     text = "删除“${tag.name}”后，关联的备忘录不会被删除，仅移除此标签。",
@@ -89,7 +102,7 @@ fun TagManagerDialog(
                         onDeleteTag(tag)
                     },
                 ) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text("确认删除", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -98,13 +111,14 @@ fun TagManagerDialog(
                 }
             },
         )
+        return
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MemoDialogShape,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("标签") },
+        title = { Text(if (manageOnly) "管理标签" else "选择标签") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(
@@ -131,22 +145,22 @@ fun TagManagerDialog(
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable {
+                                        .then(if (manageOnly) Modifier else Modifier.toggleable(value = isSelected, role = Role.Checkbox) {
                                             selectedIds = if (isSelected) {
                                                 selectedIds - tag.id
                                             } else {
                                                 selectedIds + tag.id
                                             }
-                                        },
+                                        }),
                                     shape = MemoCompactInputShape,
-                                    color = if (isSelected) {
+                                    color = if (!manageOnly && isSelected) {
                                         MaterialTheme.colorScheme.secondaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerLow
                                     },
                                     border = BorderStroke(
                                         width = 1.dp,
-                                        color = if (isSelected) {
+                                        color = if (!manageOnly && isSelected) {
                                             MaterialTheme.colorScheme.primary
                                         } else {
                                             MaterialTheme.colorScheme.outlineVariant
@@ -159,10 +173,10 @@ fun TagManagerDialog(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
                                         Icon(
-                                            imageVector = if (isSelected) Icons.Outlined.Check else Icons.Outlined.Tag,
+                                            imageVector = if (!manageOnly && isSelected) Icons.Outlined.Check else Icons.Outlined.Tag,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp),
-                                            tint = if (isSelected) {
+                                            tint = if (!manageOnly && isSelected) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -177,7 +191,7 @@ fun TagManagerDialog(
                                 }
                                 IconButton(
                                     onClick = { editingTag = tag },
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.Edit,
@@ -188,7 +202,7 @@ fun TagManagerDialog(
                                 }
                                 IconButton(
                                     onClick = { deletingTag = tag },
-                                    modifier = Modifier.size(36.dp),
+                                    modifier = Modifier.size(48.dp),
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
@@ -214,18 +228,19 @@ fun TagManagerDialog(
                         onValueChange = { newName = it },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
+                        isError = duplicateNewName,
                         shape = MemoInputShape,
-                        placeholder = { Text("输入新标签名称") },
+                        label = { Text("新标签名称") },
                         colors = OutlinedTextFieldDefaults.colors(
                             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                             focusedBorderColor = MaterialTheme.colorScheme.primary,
                         ),
                     )
                     IconButton(
-                        enabled = newName.isNotBlank(),
+                        enabled = newName.isNotBlank() && !duplicateNewName,
                         onClick = {
                             val name = newName.trim()
-                            if (name.isNotBlank()) {
+                            if (name.isNotBlank() && !duplicateNewName) {
                                 onCreateTag(name, TagEntity.DEFAULT_ICON) { tagId ->
                                     selectedIds = selectedIds + tagId
                                 }
@@ -239,11 +254,90 @@ fun TagManagerDialog(
                         )
                     }
                 }
+                if (duplicateNewName) {
+                    Text(
+                        text = "已存在同名标签",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onApply(selectedIds.toList()) }) {
-                Text("完成")
+            if (manageOnly) {
+                TextButton(onClick = onDismiss) {
+                    Text("完成")
+                }
+            } else {
+                TextButton(onClick = { onApply(selectedIds.toList()) }) {
+                    Text("应用（${selectedIds.size}）")
+                }
+            }
+        },
+        dismissButton = if (manageOnly) null else {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun TagEditDialog(
+    title: String,
+    initialName: String,
+    existingLowerNames: Set<String> = emptySet(),
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    val isDuplicate = remember(name, existingLowerNames) {
+        val trimmed = name.trim().lowercase()
+        trimmed.isNotEmpty() && trimmed in existingLowerNames
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MemoDialogShape,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    isError = isDuplicate,
+                    shape = MemoInputShape,
+                    label = { Text("标签名称") },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    ),
+                )
+                if (isDuplicate) {
+                    Text(
+                        text = "已存在同名标签",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && !isDuplicate,
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.isNotBlank() && !isDuplicate) {
+                        onConfirm(trimmed)
+                    }
+                },
+            ) {
+                Text("保存")
             }
         },
         dismissButton = {
@@ -255,49 +349,105 @@ fun TagManagerDialog(
 }
 
 @Composable
-private fun TagEditDialog(
-    title: String,
-    initialName: String,
+internal fun BatchTagDialog(
+    allTags: List<TagEntity>,
+    noteCount: Int,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit,
+    onSelectTag: (TagEntity) -> Unit,
+    onCreateAndApply: (String) -> Unit,
 ) {
-    var name by remember(initialName) { mutableStateOf(initialName) }
+    var newTagName by remember { mutableStateOf("") }
+    val trimmed = newTagName.trim()
+    val duplicateExists = trimmed.isNotEmpty() && allTags.any { it.name.trim().equals(trimmed, ignoreCase = true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MemoDialogShape,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(title) },
+        title = { Text("为已选 $noteCount 篇添加标签") },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = MemoInputShape,
-                placeholder = { Text("标签名称") },
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                ),
-            )
-        },
-        confirmButton = {
-            TextButton(
-                enabled = name.isNotBlank(),
-                onClick = {
-                    val trimmed = name.trim()
-                    if (trimmed.isNotBlank()) {
-                        onConfirm(trimmed)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (allTags.isNotEmpty()) {
+                    Text("选择标签即可应用", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        allTags.forEach { tag ->
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectTag(tag) },
+                                shape = MemoCompactInputShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            ) {
+                                Row(
+                                    modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Tag,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Text(
+                                        text = tag.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
                     }
-                },
-            ) {
-                Text("保存")
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = newTagName,
+                        onValueChange = { newTagName = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        isError = duplicateExists,
+                        shape = MemoInputShape,
+                        placeholder = { Text("新建并应用标签") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        ),
+                    )
+                    IconButton(
+                        enabled = trimmed.isNotEmpty() && !duplicateExists,
+                        onClick = {
+                            if (trimmed.isNotEmpty() && !duplicateExists) {
+                                onCreateAndApply(trimmed)
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = "新建并应用")
+                    }
+                }
+                if (duplicateExists) {
+                    Text(
+                        text = "已存在同名标签，请直接在上方选择",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
-        dismissButton = {
+        confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("关闭", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     )

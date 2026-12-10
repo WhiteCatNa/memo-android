@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
+    <!-- 仅显式备份数据库与笔记图片，sharedpref (memo_preferences.xml) 不在包含列表中以隔离本机 API 密钥 -->
     <include
         domain="database"
         path="." />

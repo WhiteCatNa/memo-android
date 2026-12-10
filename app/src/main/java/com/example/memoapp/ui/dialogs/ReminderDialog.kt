@@ -1,8 +1,14 @@
 package com.example.memoapp.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.Button
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.memoapp.data.ReminderRepeatRule
 import com.example.memoapp.reminder.ReminderTimeValidator
 import com.example.memoapp.reminder.ReminderValidationResult
 import com.example.memoapp.ui.components.MemoCompactInputShape
@@ -35,8 +42,9 @@ import java.util.Calendar
 @Composable
 fun ReminderDialog(
     initialReminderAt: Long?,
+    initialRepeatRule: ReminderRepeatRule = ReminderRepeatRule.NONE,
     onDismiss: () -> Unit,
-    onConfirm: (Long) -> Unit,
+    onConfirm: (Long, ReminderRepeatRule) -> Unit,
     onClear: () -> Unit,
 ) {
     val initialCalendar = remember(initialReminderAt) {
@@ -59,6 +67,9 @@ fun ReminderDialog(
     var minute by rememberSaveable(initialReminderAt) {
         mutableStateOf(initialCalendar.get(Calendar.MINUTE).toString().padStart(2, '0'))
     }
+    var selectedRepeat by rememberSaveable(initialRepeatRule) {
+        mutableStateOf(initialRepeatRule)
+    }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     fun applyPreset(targetMillis: Long) {
@@ -77,24 +88,46 @@ fun ReminderDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text("提醒时间") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "选择快捷时间，或手动设定日期与时刻",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MemoCompactInputShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
-                    PresetPill("15 分钟后") {
-                        applyPreset(ReminderTimeValidator.plusMinutes(15))
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("所选时间", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val selected = ReminderTimeValidator.parseAndValidate(year, month, day, hour, minute)
+                        Text(
+                            text = if (selected is ReminderValidationResult.Valid)
+                                "${year}年${month}月${day}日  ${hour.padStart(2, '0')}:${minute.padStart(2, '0')}"
+                            else "请选择有效的未来时间",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
                     }
-                    PresetPill("1 小时后") {
-                        applyPreset(ReminderTimeValidator.plusMinutes(60))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PresetPill("15 分钟后", Modifier.weight(1f)) {
+                            applyPreset(ReminderTimeValidator.plusMinutes(15))
+                        }
+                        PresetPill("1 小时后", Modifier.weight(1f)) {
+                            applyPreset(ReminderTimeValidator.plusMinutes(60))
+                        }
                     }
-                    PresetPill("明天 09:00") {
-                        applyPreset(ReminderTimeValidator.tomorrowAt(hour = 9, minute = 0))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PresetPill("晚间 20:00", Modifier.weight(1f)) {
+                            applyPreset(ReminderTimeValidator.todayOrTomorrowAt(hour = 20, minute = 0))
+                        }
+                        PresetPill("明天 09:00", Modifier.weight(1f)) {
+                            applyPreset(ReminderTimeValidator.tomorrowAt(hour = 9, minute = 0))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PresetPill("下周一 09:00", Modifier.weight(1f)) {
+                            applyPreset(ReminderTimeValidator.nextWeekdayAt(Calendar.MONDAY, hour = 9, minute = 0))
+                        }
+                        Spacer(Modifier.weight(1f))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,6 +179,53 @@ fun ReminderDialog(
                         modifier = Modifier.weight(1f),
                     )
                 }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "重复周期",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ReminderRepeatRule.entries.forEach { rule ->
+                            val isSelected = rule == selectedRepeat
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                onClick = { selectedRepeat = rule },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                            ) {
+                                Box(
+                                    modifier = Modifier.heightIn(min = 38.dp).padding(horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = rule.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 errorMessage?.let { message ->
                     Text(
                         text = message,
@@ -156,7 +236,7 @@ fun ReminderDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = {
                     when (
                         val result = ReminderTimeValidator.parseAndValidate(
@@ -169,7 +249,7 @@ fun ReminderDialog(
                     ) {
                         is ReminderValidationResult.Valid -> {
                             errorMessage = null
-                            onConfirm(result.timeMillis)
+                            onConfirm(result.timeMillis, selectedRepeat)
                         }
                         is ReminderValidationResult.Invalid -> {
                             errorMessage = result.message
@@ -198,20 +278,23 @@ fun ReminderDialog(
 @Composable
 private fun PresetPill(
     label: String,
+    modifier: Modifier,
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(10.dp),
+        modifier = modifier,
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-        )
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         NoteTagCrossRef::class,
         NoteImageEntity::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -42,7 +42,7 @@ abstract class AppDatabase : RoomDatabase() {
                 AppDatabase::class.java,
                 "memo.db",
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
 
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -99,6 +99,74 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE notes ADD COLUMN deletedAt INTEGER DEFAULT NULL")
+            }
+        }
+
+        /**
+         * 数据库 v4 -> v5：兼容历史安装版本的 v4 表结构（曾使用 isDeleted INTEGER 列），
+         * 无损迁移为统一的 deletedAt 时间戳列并保留全部笔记、待办、标签与图片外键关联。
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val columns = buildSet {
+                    db.query("PRAGMA table_info(notes)").use { cursor ->
+                        val nameIndex = cursor.getColumnIndex("name")
+                        if (nameIndex >= 0) {
+                            while (cursor.moveToNext()) {
+                                add(cursor.getString(nameIndex))
+                            }
+                        }
+                    }
+                }
+                if ("deletedAt" in columns && "isDeleted" !in columns) {
+                    return
+                }
+
+                val deletedAtExpr = when {
+                    "deletedAt" in columns -> "deletedAt"
+                    "isDeleted" in columns -> "CASE WHEN isDeleted != 0 THEN updatedAt ELSE NULL END"
+                    else -> "NULL"
+                }
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `notes_v5` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `body` TEXT NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `reminderAt` INTEGER,
+                        `reminderDone` INTEGER NOT NULL,
+                        `isArchived` INTEGER NOT NULL DEFAULT 0,
+                        `deletedAt` INTEGER DEFAULT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `notes_v5` (
+                        `id`, `title`, `body`, `isPinned`, `createdAt`, `updatedAt`,
+                        `reminderAt`, `reminderDone`, `isArchived`, `deletedAt`
+                    )
+                    SELECT
+                        `id`, `title`, `body`, `isPinned`, `createdAt`, `updatedAt`,
+                        `reminderAt`, `reminderDone`, `isArchived`, $deletedAtExpr
+                    FROM `notes`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `notes`")
+                db.execSQL("ALTER TABLE `notes_v5` RENAME TO `notes`")
+            }
+        }
+
+        /**
+         * 数据库 v5 -> v6：为 notes 表增加 reminderRepeat 列，无损支持每天/工作日/每周重复提醒。
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN reminderRepeat TEXT NOT NULL DEFAULT 'NONE'")
             }
         }
     }

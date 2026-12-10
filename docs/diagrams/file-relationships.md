@@ -28,9 +28,11 @@ flowchart TD
     MemoApplication --> Repository["MemoRepository.kt"]
     MemoApplication --> Scheduler["AndroidReminderScheduler.kt"]
     MemoApplication --> ImageStorage["NoteImageStorage.kt"]
-    MemoApplication --> Preferences["MemoPreferences.kt (排序/视图持久化)"]
+    MemoApplication --> Preferences["MemoPreferences.kt (排序/视图/外观/搜索历史/AI配置持久化)"]
+    MemoApplication --> AiService["ai/AiMemoService.kt (DeepSeek 整理 & OpenAI 兼容 STT)"]
 
     MainActivity --> Theme["ui/theme/Theme.kt"]
+    Theme --> Appearance["data/MemoAppearance.kt"]
     Theme --> Fonts
     MainActivity --> ViewModel["ui/MemoViewModel.kt"]
     MainActivity --> MemoAppRoot["ui/MemoApp.kt"]
@@ -39,8 +41,22 @@ flowchart TD
     MemoAppRoot --> EditorScreen["ui/screen/NoteEditorScreen.kt"]
     ListScreen --> Components["ui/components/NoteComponents.kt"]
     ListScreen --> Shapes["ui/components/CartesianShape.kt"]
+    ListScreen --> AppearanceDialog["ui/dialogs/AppearanceDialog.kt"]
+    ListScreen --> AiVoiceSheet["ui/dialogs/AiVoiceMemoSheet.kt"]
+    ListScreen --> AiWorkspaceSheet["ui/dialogs/AiWorkspaceSheet.kt (全局问答/简报/批量AI)"]
+    ListScreen --> AiSettingsDialog["ui/dialogs/AiSettingsDialog.kt (含连通性测试与Vision配置)"]
+    AiVoiceSheet --> VoiceRecorder["ai/VoiceAudioRecorder.kt"]
+    EditorScreen --> NoteAiSheet["ui/dialogs/NoteAiAssistantSheet.kt (单篇AI助手/OCR)"]
+    EditorScreen --> AiSettingsDialog
+    ListScreen --> TagDialog
+    ListScreen --> NoteTemplates["data/NoteTemplate.kt"]
+    Components --> SearchHighlight["data/SearchHighlightHelper.kt"]
     EditorScreen --> Components
     EditorScreen --> Shapes
+    EditorScreen --> MarkdownBody["ui/components/MarkdownNoteBody.kt"]
+    MarkdownBody --> MarkdownParser["data/MarkdownBlocks.kt"]
+    EditorScreen --> EditHistory["ui/NoteEditHistory.kt"]
+    EditorScreen --> TextHelpers["data/NoteTextHelpers.kt"]
     EditorScreen --> TagDialog["ui/dialogs/TagDialogs.kt"]
     EditorScreen --> ReminderDialog["ui/dialogs/ReminderDialog.kt"]
     EditorScreen --> MarkdownFormatter["data/NoteMarkdownFormatter.kt"]
@@ -50,6 +66,13 @@ flowchart TD
 
     ViewModel --> Repository
     ViewModel --> Preferences
+    ViewModel --> AiService
+    AiService --> AiPrompt["ai/DeepSeekPromptAndParser.kt"]
+    AiService --> AiModels["ai/AiSettings.kt / AiMemoModels.kt"]
+    AiPrompt --> BackupCodec
+    ViewModel --> SearchHighlight
+    ViewModel --> Appearance
+    ViewModel --> NoteTemplates
     ViewModel --> FilterState["筛选、排序、视图与分类计数状态"]
     FilterState --> NoteFilter["data/NoteFilter.kt"]
     FilterState --> NoteSortOrder["data/NoteSortOrder.kt"]
@@ -59,10 +82,16 @@ flowchart TD
     Repository --> Dao["data/NoteDao.kt"]
     Repository --> Scheduler
     Repository --> NoteFilter
+    Repository --> NoteTemplates
     Repository --> ImageStorage
+    Repository --> BackupCodec["data/MemoBackupCodec.kt"]
+    Repository --> BackupArchive["data/MemoBackupArchive.kt"]
+    BackupArchive --> BackupCodec
+    Preferences --> BackupCodec
+    Preferences --> Appearance
     ImageStorage --> LocalImages
 
-    Database --> Migration["Room v1 -> v4 迁移 (含最近删除)"]
+    Database --> Migration["Room v1 -> v5 迁移 (含最近删除与旧版 v4 兼容)"]
     Database --> Dao
     Database --> NoteEntity["NoteEntity.kt"]
     Database --> TodoEntity["TodoItemEntity.kt"]
@@ -82,6 +111,7 @@ flowchart TD
 
     Scheduler --> WorkManager["后台任务"]
     Scheduler --> Worker["reminder/NoteReminderWorker.kt"]
+    Worker --> TriggerEval["reminder/ReminderTriggerEvaluator.kt"]
     Worker --> Database
     Worker --> Notification["系统通知"]
     Notification --> MainActivity
@@ -90,13 +120,24 @@ flowchart TD
     Tests --> UnitTests["JVM 单元测试 (src/test)"]
     UnitTests --> SchedulerTest["ReminderSchedulerTest.kt"]
     UnitTests --> ValidatorTest["ReminderTimeValidatorTest.kt"]
+    UnitTests --> TriggerEvalTest["ReminderTriggerEvaluatorTest.kt"]
     UnitTests --> RepoTest["MemoRepositoryTest.kt"]
     UnitTests --> VmUnitTest["MemoViewModelUnitTest.kt"]
     UnitTests --> SortTest["NoteSortOrderTest.kt"]
     UnitTests --> MarkdownTest["NoteMarkdownFormatterTest.kt"]
+    UnitTests --> BackupCodecTest["MemoBackupCodecTest.kt"]
+    UnitTests --> BackupArchiveTest["MemoBackupArchiveTest.kt"]
+    UnitTests --> SearchHelperTest["SearchHighlightHelperTest.kt"]
+    UnitTests --> EditHistoryTest["NoteEditHistoryTest.kt"]
+    UnitTests --> TextHelpersTest["NoteTextHelpersTest.kt"]
+    UnitTests --> TemplateTest["NoteTemplateTest.kt"]
+    UnitTests --> DeepSeekTest["DeepSeekPromptAndParserTest.kt"]
+    UnitTests --> AiFlowTest["AiMemoFlowTest.kt"]
+    UnitTests --> MarkdownBlocksTest["MarkdownBlocksTest.kt"]
     Tests --> AndroidTests["仪器测试 (src/androidTest)"]
     AndroidTests --> DaoTest["NoteDaoTest.kt"]
     AndroidTests --> ViewModelTest["MemoViewModelTest.kt"]
+    AndroidTests --> UiInstrumentedTest["MemoUiInstrumentedTest.kt (Compose UI + Room)"]
     AndroidTests --> ScreenshotTest["UiScreenshotTest.kt"]
 ```
 

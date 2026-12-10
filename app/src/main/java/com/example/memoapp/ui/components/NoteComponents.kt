@@ -1,18 +1,32 @@
 package com.example.memoapp.ui.components
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
+import android.util.LruCache
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,13 +37,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
@@ -37,6 +52,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.Checkbox
@@ -53,6 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,25 +77,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.memoapp.data.ExifTransform
+import com.example.memoapp.data.ImageTransformHelper
 import com.example.memoapp.data.NoteImageEntity
 import com.example.memoapp.data.NoteWithTags
+import com.example.memoapp.data.ReminderRepeatRule
+import com.example.memoapp.data.SearchHighlightHelper
 import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TodoItemEntity
+import com.example.memoapp.ui.theme.LocalAnimeStyle
+import com.example.memoapp.ui.theme.LocalHasAppBackground
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -98,21 +130,40 @@ private sealed interface ImageLoadState {
 fun MinimalSearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
-    placeholder: String = "搜索标题、正文或待办",
     modifier: Modifier = Modifier,
+    placeholder: String = "搜索标题、正文或待办",
+    onSearchSubmit: (() -> Unit)? = null,
 ) {
+    val hasAppBackground = LocalHasAppBackground.current
+    val animeStyle = LocalAnimeStyle.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        when {
+            focused && animeStyle.enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+            focused -> MaterialTheme.colorScheme.tertiary
+            animeStyle.enabled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.26f)
+            else -> MaterialTheme.colorScheme.outlineVariant
+        },
+        label = "searchBorder",
+    )
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(46.dp),
+            .heightIn(min = 48.dp),
         shape = MemoPillShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (hasAppBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        shadowElevation = if (animeStyle.enabled) 2.dp else 0.dp,
+        border = BorderStroke(if (focused) 1.5.dp else 1.dp, borderColor),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -120,7 +171,11 @@ fun MinimalSearchBar(
                 imageVector = Icons.Outlined.Search,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (animeStyle.enabled) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
             Box(
                 modifier = Modifier.weight(1f),
@@ -130,7 +185,7 @@ fun MinimalSearchBar(
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -139,17 +194,22 @@ fun MinimalSearchBar(
                     value = query,
                     onValueChange = onQueryChange,
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { onSearchSubmit?.invoke() }),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused }
+                        .testTag("search_input"),
                 )
             }
-            if (query.isNotEmpty()) {
+            AnimatedVisibility(visible = query.isNotEmpty(), enter = fadeIn(), exit = fadeOut()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -159,6 +219,30 @@ fun MinimalSearchBar(
                     )
                 }
             }
+        }
+    }
+}
+
+fun buildHighlightedAnnotatedString(
+    text: String,
+    query: String,
+    highlightBg: Color,
+    highlightFg: Color,
+): AnnotatedString {
+    val ranges = SearchHighlightHelper.findMatchRanges(text, query)
+    if (ranges.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        append(text)
+        ranges.forEach { range ->
+            addStyle(
+                style = SpanStyle(
+                    background = highlightBg,
+                    color = highlightFg,
+                    fontWeight = FontWeight.Medium,
+                ),
+                start = range.first,
+                end = range.last + 1,
+            )
         }
     }
 }
@@ -209,42 +293,49 @@ fun EmptyState(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun NoteRow(
     noteWithTags: NoteWithTags,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     compact: Boolean = false,
+    highlightQuery: String = "",
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
 ) {
     val note = noteWithTags.note
     val totalTodos = noteWithTags.todos.size
     val completedTodos = remember(noteWithTags.todos) { noteWithTags.todos.count { it.isDone } }
     val imageCount = noteWithTags.images.size
-    val metadataSegments = remember(note, totalTodos, completedTodos, imageCount) {
+    val highlightBg = MaterialTheme.colorScheme.tertiaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onTertiaryContainer
+    val matchingTodoSnippet = remember(noteWithTags.todos, highlightQuery) {
+        if (highlightQuery.isBlank()) null
+        else SearchHighlightHelper.findMatchingTodoSnippet(noteWithTags.todos, highlightQuery)
+    }
+    val metadataSegments = remember(note) {
         buildList {
             if (note.deletedAt != null) {
-                add("删除于 ${formatShortTime(note.deletedAt)}")
+                add("删除于 ${formatCompactTime(note.deletedAt)}")
             } else {
-                add(formatShortTime(note.updatedAt))
+                add(formatCompactTime(note.updatedAt))
             }
-            if (totalTodos > 0) {
-                add("待办 $completedTodos/$totalTodos")
-            }
-            if (imageCount > 0) {
-                add("图片 $imageCount")
-            }
-            note.reminderAt?.let { reminderTime ->
-                add(if (note.reminderDone) "已提醒" else "提醒 ${formatShortTime(reminderTime)}")
+            if (note.reminderAt != null && note.reminderDone) {
+                add("已提醒")
             }
         }
     }
+    val hasAppBackground = LocalHasAppBackground.current
+    val animeStyle = LocalAnimeStyle.current
+    val pendingReminder = note.reminderAt?.takeIf { !note.reminderDone }
+    val isReminderOverdue = pendingReminder != null && pendingReminder < System.currentTimeMillis()
 
     Surface(
         modifier = Modifier
@@ -255,38 +346,84 @@ fun NoteRow(
                 onLongClick = onLongClick,
             ),
         shape = MemoCardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = if (selectionMode && selected) {
+            MaterialTheme.colorScheme.tertiaryContainer
+        } else if (hasAppBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        shadowElevation = if (animeStyle.enabled) 3.dp else 0.dp,
         border = BorderStroke(
-            width = 1.dp,
-            color = if (note.isPinned && !note.isTrashed) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
+            width = if (selectionMode && selected) 1.5.dp else 1.dp,
+            color = when {
+                selectionMode && selected -> MaterialTheme.colorScheme.tertiary
+                animeStyle.enabled && note.isPinned && !note.isTrashed ->
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                animeStyle.enabled ->
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                note.isPinned && !note.isTrashed -> MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                else -> MaterialTheme.colorScheme.outlineVariant
             },
         ),
     ) {
-        Column(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 14.dp else 18.dp,
-                vertical = if (compact) 14.dp else 16.dp,
-            ),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column {
+            if (animeStyle.enabled && note.isPinned && !note.isTrashed) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(animeStyle.gradientStart, animeStyle.gradientEnd),
+                            ),
+                        ),
+                )
+            }
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = if (compact) 14.dp else 18.dp,
+                    vertical = if (compact) 14.dp else 16.dp,
+                ),
             ) {
-                if (note.isPinned && !note.isTrashed) {
-                    Icon(
-                        imageVector = Icons.Filled.PushPin,
-                        contentDescription = "已置顶",
-                        modifier = Modifier.size(14.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (note.isPinned && !note.isTrashed) {
+                        Icon(
+                            imageVector = Icons.Filled.PushPin,
+                            contentDescription = "已置顶",
+                            modifier = Modifier
+                                .background(
+                                    if (animeStyle.enabled) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    },
+                                    CircleShape,
+                                )
+                                .padding(4.dp)
+                                .size(13.dp),
+                            tint = if (animeStyle.enabled) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        )
+                    }
+                val titleText = note.title.ifBlank { "无标题" }
+                val annotatedTitle = remember(titleText, highlightQuery, highlightBg, highlightFg, note.title) {
+                    if (note.title.isBlank() || highlightQuery.isBlank()) {
+                        AnnotatedString(titleText)
+                    } else {
+                        buildHighlightedAnnotatedString(titleText, highlightQuery, highlightBg, highlightFg)
+                    }
                 }
                 Text(
-                    text = note.title.ifBlank { "无标题" },
+                    text = annotatedTitle,
                     style = if (compact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (note.title.isBlank()) {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     } else {
@@ -296,15 +433,49 @@ fun NoteRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (selectionMode) {
+                    Icon(
+                        imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = if (selected) "已选中" else "未选中",
+                        modifier = Modifier.size(18.dp),
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    )
+                }
             }
 
             if (note.body.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
+                val annotatedBody = remember(note.body, highlightQuery, highlightBg, highlightFg) {
+                    if (highlightQuery.isBlank()) {
+                        AnnotatedString(note.body)
+                    } else {
+                        buildHighlightedAnnotatedString(note.body, highlightQuery, highlightBg, highlightFg)
+                    }
+                }
                 Text(
-                    text = note.body,
+                    text = annotatedBody,
                     style = if (compact) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = if (compact) 4 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (matchingTodoSnippet != null) {
+                Spacer(Modifier.height(6.dp))
+                val annotatedTodo = remember(matchingTodoSnippet, highlightQuery, highlightBg, highlightFg) {
+                    buildHighlightedAnnotatedString(
+                        text = "待办命中：$matchingTodoSnippet",
+                        query = highlightQuery,
+                        highlightBg = highlightBg,
+                        highlightFg = highlightFg,
+                    )
+                }
+                Text(
+                    text = annotatedTodo,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -315,14 +486,95 @@ fun NoteRow(
             }
 
             Spacer(Modifier.height(12.dp))
-            Text(
-                text = metadataSegments.joinToString(" · "),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                maxLines = if (compact) 2 else 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = metadataSegments.joinToString(" · "),
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (totalTodos > 0) {
+                    NoteMetadataBadge("待办 $completedTodos/$totalTodos")
+                }
+                if (imageCount > 0) {
+                    NoteMetadataBadge("图片 $imageCount")
+                }
+                if (pendingReminder != null && !note.isTrashed) {
+                    val badgeBg = if (isReminderOverdue) {
+                        MaterialTheme.colorScheme.errorContainer
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer
+                    }
+                    val badgeFg = if (isReminderOverdue) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onTertiaryContainer
+                    }
+                    Surface(
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        shape = MemoPillShape,
+                        color = badgeBg,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.NotificationsNone,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp),
+                                tint = badgeFg,
+                            )
+                            val repeatTag = if (note.repeatRule != ReminderRepeatRule.NONE) {
+                                " · ${note.repeatRule.label}"
+                            } else {
+                                ""
+                            }
+                            Text(
+                                text = (if (isReminderOverdue) "提醒已过期" else formatCompactTime(pendingReminder)) + repeatTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeFg,
+                            )
+                        }
+                    }
+                }
+            }
         }
+        }
+    }
+}
+
+@Composable
+private fun NoteMetadataBadge(label: String) {
+    val animeStyle = LocalAnimeStyle.current
+    Surface(
+        shape = MemoPillShape,
+        color = if (animeStyle.enabled) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        border = if (animeStyle.enabled) {
+            BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+        } else {
+            null
+        },
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (animeStyle.enabled) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
     }
 }
 
@@ -332,20 +584,32 @@ fun ImageSection(
     onAddImage: () -> Unit,
     onDeleteImage: (NoteImageEntity) -> Unit,
     readOnly: Boolean = false,
+    onQuickAnalyze: ((String) -> Unit)? = null,
 ) {
+    val hasAppBackground = LocalHasAppBackground.current
     var previewImageUri by remember { mutableStateOf<String?>(null) }
 
     previewImageUri?.let { uri ->
         FullScreenImageDialog(
             uriString = uri,
             onDismiss = { previewImageUri = null },
+            onQuickAnalyze = onQuickAnalyze?.let { handler ->
+                {
+                    previewImageUri = null
+                    handler(uri)
+                }
+            },
         )
     }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MemoCardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = if (hasAppBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
@@ -370,7 +634,7 @@ fun ImageSection(
                     modifier = Modifier.weight(1f),
                 )
                 if (!readOnly) {
-                    TextButton(onClick = onAddImage) {
+                    TextButton(onClick = onAddImage, shape = MemoPillShape) {
                         Icon(
                             imageVector = Icons.Outlined.Add,
                             contentDescription = null,
@@ -385,7 +649,7 @@ fun ImageSection(
                 Text(
                     text = "暂无图片附件",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 images.forEach { image ->
@@ -409,11 +673,23 @@ private fun NoteImagePreview(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    var loadState by remember(image.uri) { mutableStateOf<ImageLoadState>(ImageLoadState.Loading) }
+    var loadState by remember(image.uri) {
+        val cached = MemoBitmapCache.get(image.uri, DEFAULT_PREVIEW_MAX_DIMENSION)
+        mutableStateOf<ImageLoadState>(
+            if (cached != null) ImageLoadState.Loaded(cached) else ImageLoadState.Loading,
+        )
+    }
     LaunchedEffect(image.uri) {
+        val cached = MemoBitmapCache.get(image.uri, DEFAULT_PREVIEW_MAX_DIMENSION)
+        if (cached != null) {
+            loadState = ImageLoadState.Loaded(cached)
+            return@LaunchedEffect
+        }
         loadState = ImageLoadState.Loading
         val decoded = withContext(Dispatchers.IO) {
-            runCatching { decodeImageBitmap(context, image.uri) }.getOrNull()
+            runCatching {
+                decodeImageBitmap(context, image.uri, DEFAULT_PREVIEW_MAX_DIMENSION)
+            }.getOrNull()
         }
         loadState = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
     }
@@ -478,13 +754,48 @@ private fun NoteImagePreview(
 private fun FullScreenImageDialog(
     uriString: String,
     onDismiss: () -> Unit,
+    onQuickAnalyze: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var loadState by remember(uriString) { mutableStateOf<ImageLoadState>(ImageLoadState.Loading) }
+    var loadState by remember(uriString) {
+        val cached = MemoBitmapCache.get(uriString, FULLSCREEN_MAX_DIMENSION)
+        mutableStateOf<ImageLoadState>(
+            if (cached != null) ImageLoadState.Loaded(cached) else ImageLoadState.Loading,
+        )
+    }
+    var scale by remember(uriString) { mutableFloatStateOf(1f) }
+    var offset by remember(uriString) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun clampOffset(rawOffset: Offset, currentScale: Float): Offset {
+        if (currentScale <= 1.02f || containerSize == IntSize.Zero) return Offset.Zero
+        val maxX = ((containerSize.width * (currentScale - 1f)) / 2f).coerceAtLeast(0f)
+        val maxY = ((containerSize.height * (currentScale - 1f)) / 2f).coerceAtLeast(0f)
+        return Offset(
+            x = rawOffset.x.coerceIn(-maxX, maxX),
+            y = rawOffset.y.coerceIn(-maxY, maxY),
+        )
+    }
+
+    val transformableState = rememberTransformableState { zoomChange, panChange, _ ->
+        val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+        scale = nextScale
+        offset = if (nextScale <= 1.02f) {
+            Offset.Zero
+        } else {
+            clampOffset(offset + panChange, nextScale)
+        }
+    }
+
     LaunchedEffect(uriString) {
+        val cached = MemoBitmapCache.get(uriString, FULLSCREEN_MAX_DIMENSION)
+        if (cached != null) {
+            loadState = ImageLoadState.Loaded(cached)
+            return@LaunchedEffect
+        }
         loadState = ImageLoadState.Loading
         val decoded = withContext(Dispatchers.IO) {
-            runCatching { decodeImageBitmap(context, uriString, maxDimension = 2400) }.getOrNull()
+            runCatching { decodeImageBitmap(context, uriString, maxDimension = FULLSCREEN_MAX_DIMENSION) }.getOrNull()
         }
         loadState = if (decoded != null) ImageLoadState.Loaded(decoded) else ImageLoadState.Failed
     }
@@ -497,7 +808,25 @@ private fun FullScreenImageDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
-                .clickable(onClick = onDismiss),
+                .onSizeChanged { containerSize = it }
+                .pointerInput(uriString) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.05f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                scale = 2.5f
+                                offset = Offset.Zero
+                            }
+                        },
+                        onTap = {
+                            if (scale <= 1.02f) {
+                                onDismiss()
+                            }
+                        },
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             when (val state = loadState) {
@@ -508,12 +837,58 @@ private fun FullScreenImageDialog(
                         contentDescription = "全屏图片预览",
                         modifier = Modifier
                             .fillMaxSize()
+                            .transformable(state = transformableState)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = offset.x
+                                translationY = offset.y
+                            }
                             .padding(16.dp),
                         contentScale = ContentScale.Fit,
                     )
+                    if (scale <= 1.02f) {
+                        Text(
+                            text = "双指缩放 · 双击放大",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.68f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 24.dp),
+                        )
+                    }
                 }
                 ImageLoadState.Failed -> {
                     Text(text = "图片无法读取", color = Color.White)
+                }
+            }
+            if (onQuickAnalyze != null) {
+                Surface(
+                    onClick = onQuickAnalyze,
+                    shape = MemoPillShape,
+                    color = Color.Black.copy(alpha = 0.52f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = Color.White,
+                        )
+                        Text(
+                            text = "AI 识图",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
             IconButton(
@@ -538,13 +913,18 @@ fun TagSection(
     onManage: () -> Unit,
     readOnly: Boolean = false,
 ) {
+    val hasAppBackground = LocalHasAppBackground.current
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MemoCardShape)
             .clickable(enabled = !readOnly, onClick = onManage),
         shape = MemoCardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = if (hasAppBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(
@@ -568,7 +948,7 @@ fun TagSection(
                     modifier = Modifier.weight(1f),
                 )
                 if (!readOnly) {
-                    TextButton(onClick = onManage) {
+                    TextButton(onClick = onManage, shape = MemoPillShape) {
                         Text(if (tags.isEmpty()) "添加" else "管理")
                     }
                 }
@@ -577,7 +957,7 @@ fun TagSection(
                 Text(
                     text = "未分类",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
                 TagChipRow(tags = tags)
@@ -591,19 +971,33 @@ fun TagSection(
  */
 @Composable
 fun TagChipRow(tags: List<TagEntity>) {
+    val animeStyle = LocalAnimeStyle.current
     Row(
         modifier = Modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         tags.forEach { tag ->
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                shape = MemoPillShape,
+                color = if (animeStyle.enabled) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                border = if (animeStyle.enabled) {
+                    BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+                } else {
+                    null
+                },
             ) {
                 Text(
                     text = "# ${tag.name}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (animeStyle.enabled) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                 )
             }
@@ -617,15 +1011,25 @@ fun ReminderSummary(
     reminderDone: Boolean,
     onClick: () -> Unit,
     readOnly: Boolean = false,
+    repeatRule: ReminderRepeatRule = ReminderRepeatRule.NONE,
 ) {
-    val isActiveReminder = reminderAt != null && !reminderDone
+    val hasAppBackground = LocalHasAppBackground.current
+    val reminderColor = when {
+        reminderAt == null || reminderDone -> MaterialTheme.colorScheme.onSurfaceVariant
+        reminderAt < System.currentTimeMillis() -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.tertiary
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MemoCardShape)
             .clickable(enabled = !readOnly, onClick = onClick),
         shape = MemoCardShape,
-        color = MaterialTheme.colorScheme.surface,
+        color = if (hasAppBackground) {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.86f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(
@@ -637,11 +1041,7 @@ fun ReminderSummary(
                 imageVector = Icons.Outlined.NotificationsNone,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
-                tint = if (isActiveReminder) {
-                    MaterialTheme.colorScheme.tertiary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                tint = reminderColor,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -649,18 +1049,15 @@ fun ReminderSummary(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
+                val repeatSuffix = if (repeatRule != ReminderRepeatRule.NONE) " · ${repeatRule.label}" else ""
                 Text(
                     text = when {
                         reminderAt == null -> "未设置"
-                        reminderDone -> "已提醒 · ${formatFullTime(reminderAt)}"
-                        else -> formatFullTime(reminderAt)
+                        reminderDone -> "已提醒 · ${formatFullTime(reminderAt)}$repeatSuffix"
+                        else -> "${formatFullTime(reminderAt)}$repeatSuffix"
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isActiveReminder) {
-                        MaterialTheme.colorScheme.tertiary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
-                    },
+                    color = reminderColor,
                 )
             }
         }
@@ -683,6 +1080,7 @@ fun TodoRow(
     onMoveDown: (() -> Unit)? = null,
     onAddNext: (() -> Unit)? = null,
     readOnly: Boolean = false,
+    allowCheckboxToggle: Boolean = !readOnly,
 ) {
     var localText by remember(todo.id) { mutableStateOf(todo.text) }
     var lastCommittedText by remember(todo.id) { mutableStateOf(todo.text) }
@@ -711,6 +1109,15 @@ fun TodoRow(
         }
     }
 
+    val todoTextStyle = MaterialTheme.typography.bodyLarge.copy(
+        textDecoration = if (todo.isDone) TextDecoration.LineThrough else TextDecoration.None,
+        color = if (todo.isDone) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+    )
+
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -722,7 +1129,7 @@ fun TodoRow(
         ) {
             Checkbox(
                 checked = todo.isDone,
-                onCheckedChange = if (readOnly) null else onCheckedChange,
+                onCheckedChange = if (allowCheckboxToggle) onCheckedChange else null,
                 colors = CheckboxDefaults.colors(
                     checkedColor = MaterialTheme.colorScheme.primary,
                     checkmarkColor = MaterialTheme.colorScheme.onPrimary,
@@ -735,43 +1142,48 @@ fun TodoRow(
                     .padding(vertical = 10.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                if (localText.isEmpty()) {
+                if (readOnly) {
                     Text(
-                        text = "待办事项",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        text = localText.ifEmpty { "待办事项" },
+                        style = if (localText.isEmpty()) {
+                            MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            todoTextStyle
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    if (localText.isEmpty()) {
+                        Text(
+                            text = "待办事项",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BasicTextField(
+                        value = localText,
+                        onValueChange = { localText = it },
+                        readOnly = false,
+                        singleLine = true,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (onAddNext != null) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = {
+                                if (localText != lastCommittedText) {
+                                    lastCommittedText = localText
+                                    latestOnTextChange(localText)
+                                }
+                                onAddNext?.invoke()
+                            },
+                        ),
+                        textStyle = todoTextStyle,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                BasicTextField(
-                    value = localText,
-                    onValueChange = { if (!readOnly) localText = it },
-                    readOnly = readOnly,
-                    singleLine = true,
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(
-                        imeAction = if (onAddNext != null && !readOnly) ImeAction.Next else ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = {
-                            if (localText != lastCommittedText) {
-                                lastCommittedText = localText
-                                latestOnTextChange(localText)
-                            }
-                            onAddNext?.invoke()
-                        },
-                    ),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 16.sp,
-                        lineHeight = 23.sp,
-                        textDecoration = if (todo.isDone) TextDecoration.LineThrough else TextDecoration.None,
-                        color = if (todo.isDone) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
             if (!readOnly && onMoveUp != null && onMoveDown != null && (canMoveUp || canMoveDown)) {
                 IconButton(
@@ -816,7 +1228,7 @@ fun TodoRow(
                         imageVector = Icons.Outlined.Close,
                         contentDescription = "删除待办",
                         modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -829,22 +1241,78 @@ fun TodoRow(
     }
 }
 
+private const val DEFAULT_PREVIEW_MAX_DIMENSION = 1600
+private const val FULLSCREEN_MAX_DIMENSION = 2400
+
+private object MemoBitmapCache {
+    private const val MAX_CACHE_KB = 24 * 1024
+    private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width * value.height * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    fun get(uriString: String, maxDimension: Int): ImageBitmap? =
+        cache.get("$uriString#$maxDimension")
+
+    fun put(uriString: String, maxDimension: Int, bitmap: ImageBitmap) {
+        cache.put("$uriString#$maxDimension", bitmap)
+    }
+}
+
 private fun decodeImageBitmap(
     context: Context,
     uriString: String,
-    maxDimension: Int = 1600,
+    maxDimension: Int = DEFAULT_PREVIEW_MAX_DIMENSION,
 ): ImageBitmap? {
+    MemoBitmapCache.get(uriString, maxDimension)?.let { return it }
+
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     openImageStream(context, uriString)?.use {
         BitmapFactory.decodeStream(it, null, bounds)
     }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-    val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+    val sampleSize = ImageTransformHelper.calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxDimension)
+    val exifOrientation = readExifOrientation(context, uriString)
     val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-    return openImageStream(context, uriString)?.use {
+    val rawBitmap = openImageStream(context, uriString)?.use {
         BitmapFactory.decodeStream(it, null, options)
-    }?.asImageBitmap()
+    } ?: return null
+
+    val transform = ImageTransformHelper.computeExifTransform(exifOrientation)
+    val orientedBitmap = applyExifTransform(rawBitmap, transform)
+    val imageBitmap = orientedBitmap.asImageBitmap()
+    MemoBitmapCache.put(uriString, maxDimension, imageBitmap)
+    return imageBitmap
+}
+
+private fun readExifOrientation(context: Context, uriString: String): Int =
+    runCatching {
+        openImageStream(context, uriString)?.use { stream ->
+            ExifInterface(stream).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+        } ?: ExifInterface.ORIENTATION_NORMAL
+    }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+private fun applyExifTransform(bitmap: Bitmap, transform: ExifTransform): Bitmap {
+    if (transform == ExifTransform()) return bitmap
+    val matrix = Matrix().apply {
+        if (transform.flipHorizontal) {
+            postScale(-1f, 1f)
+        }
+        if (transform.rotationDegrees != 0f) {
+            postRotate(transform.rotationDegrees)
+        }
+    }
+    val transformed = runCatching {
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }.getOrNull() ?: return bitmap
+    if (transformed !== bitmap) {
+        bitmap.recycle()
+    }
+    return transformed
 }
 
 private fun openImageStream(context: Context, uriString: String) =
@@ -858,11 +1326,3 @@ private fun openImageStream(context: Context, uriString: String) =
             context.contentResolver.openInputStream(uri)
         }
     }
-
-private fun calculateInSampleSize(width: Int, height: Int, maxDimension: Int): Int {
-    var sampleSize = 1
-    while (width / sampleSize > maxDimension || height / sampleSize > maxDimension) {
-        sampleSize *= 2
-    }
-    return sampleSize
-}

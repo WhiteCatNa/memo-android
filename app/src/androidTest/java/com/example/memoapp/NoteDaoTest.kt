@@ -187,7 +187,13 @@ class NoteDaoTest {
         }
 
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+            )
             .allowMainThreadQueries()
             .build()
         try {
@@ -200,6 +206,165 @@ class NoteDaoTest {
             assertEquals("file:///tmp/migrated.image", requireNotNull(dao.observeNoteWithTodos(1).first()).images.single().uri)
         } finally {
             migratedDb.close()
+            context.deleteDatabase(databaseName)
         }
+    }
+
+    @Test
+    fun migrationFromLegacyV4WithIsDeletedPreservesNotesTodosTagsAndImages() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val databaseName = "migration-legacy-v4-test.db"
+        context.deleteDatabase(databaseName)
+        context.openOrCreateDatabase(databaseName, Context.MODE_PRIVATE, null).use { oldDb ->
+            oldDb.execSQL(
+                """
+                CREATE TABLE `notes` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `title` TEXT NOT NULL,
+                    `body` TEXT NOT NULL,
+                    `isPinned` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    `reminderAt` INTEGER,
+                    `reminderDone` INTEGER NOT NULL,
+                    isArchived INTEGER NOT NULL DEFAULT 0,
+                    isDeleted INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent(),
+            )
+            oldDb.execSQL(
+                """
+                CREATE TABLE `todo_items` (
+                    `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    `noteId` INTEGER NOT NULL,
+                    `text` TEXT NOT NULL,
+                    `isDone` INTEGER NOT NULL,
+                    `position` INTEGER NOT NULL,
+                    `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL,
+                    FOREIGN KEY(`noteId`) REFERENCES `notes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            oldDb.execSQL("CREATE INDEX `index_todo_items_noteId` ON `todo_items` (`noteId`)")
+            oldDb.execSQL(
+                """
+                CREATE TABLE tags (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    name TEXT NOT NULL,
+                    icon TEXT NOT NULL,
+                    createdAt INTEGER NOT NULL,
+                    updatedAt INTEGER NOT NULL
+                )
+                """.trimIndent(),
+            )
+            oldDb.execSQL(
+                """
+                CREATE TABLE note_tags (
+                    noteId INTEGER NOT NULL,
+                    tagId INTEGER NOT NULL,
+                    PRIMARY KEY(noteId, tagId),
+                    FOREIGN KEY(noteId) REFERENCES notes(id) ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(tagId) REFERENCES tags(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            oldDb.execSQL("CREATE INDEX index_note_tags_noteId ON note_tags(noteId)")
+            oldDb.execSQL("CREATE INDEX index_note_tags_tagId ON note_tags(tagId)")
+            oldDb.execSQL(
+                """
+                CREATE TABLE note_images (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    noteId INTEGER NOT NULL,
+                    uri TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    createdAt INTEGER NOT NULL,
+                    FOREIGN KEY(noteId) REFERENCES notes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+                """.trimIndent(),
+            )
+            oldDb.execSQL("CREATE INDEX index_note_images_noteId ON note_images(noteId)")
+            oldDb.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
+            oldDb.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '00da1c62c5fca9a5fc18192e08712815')")
+
+            oldDb.execSQL(
+                """
+                INSERT INTO notes (id, title, body, isPinned, createdAt, updatedAt, reminderAt, reminderDone, isArchived, isDeleted)
+                VALUES (1, '现存笔记', '正文', 1, 100, 200, NULL, 0, 0, 0)
+                """.trimIndent(),
+            )
+            oldDb.execSQL(
+                """
+                INSERT INTO notes (id, title, body, isPinned, createdAt, updatedAt, reminderAt, reminderDone, isArchived, isDeleted)
+                VALUES (2, '已删除笔记', '旧内容', 0, 100, 999, NULL, 0, 0, 1)
+                """.trimIndent(),
+            )
+            oldDb.execSQL(
+                """
+                INSERT INTO todo_items (id, noteId, text, isDone, position, createdAt, updatedAt)
+                VALUES (1, 1, '保留待办', 0, 0, 100, 200)
+                """.trimIndent(),
+            )
+            oldDb.execSQL("INSERT INTO tags (id, name, icon, createdAt, updatedAt) VALUES (1, '旧标签', 'tag', 100, 200)")
+            oldDb.execSQL("INSERT INTO note_tags (noteId, tagId) VALUES (1, 1)")
+            oldDb.execSQL("INSERT INTO note_images (id, noteId, uri, position, createdAt) VALUES (1, 1, 'file:///tmp/legacy.image', 0, 100)")
+            oldDb.version = 4
+        }
+
+        val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, databaseName)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5,
+                AppDatabase.MIGRATION_5_6,
+            )
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = migratedDb.noteDao()
+            val activeNote = requireNotNull(dao.observeNoteWithTodos(1).first())
+            assertEquals("现存笔记", activeNote.note.title)
+            assertEquals(null, activeNote.note.deletedAt)
+            assertEquals("NONE", activeNote.note.reminderRepeat)
+            assertEquals(listOf("保留待办"), activeNote.todos.map { it.text })
+            assertEquals(listOf("旧标签"), activeNote.tags.map { it.name })
+            assertEquals(listOf("file:///tmp/legacy.image"), activeNote.images.map { it.uri })
+
+            val trashedNote = requireNotNull(dao.getNote(2))
+            assertEquals("已删除笔记", trashedNote.title)
+            assertEquals(999L, trashedNote.deletedAt)
+        } finally {
+            migratedDb.close()
+            context.deleteDatabase(databaseName)
+        }
+    }
+
+    @Test
+    fun batchMutationsAndBulkTodoToggleWorkInSqlite() = runTest {
+        val dao = database.noteDao()
+        val id1 = dao.insertNote(NoteEntity(title = "批量1", createdAt = 10L, updatedAt = 10L))
+        val id2 = dao.insertNote(NoteEntity(title = "批量2", createdAt = 20L, updatedAt = 20L))
+        dao.insertTodo(TodoItemEntity(noteId = id1, text = "子任务 A", isDone = false, position = 0))
+        dao.insertTodo(TodoItemEntity(noteId = id1, text = "子任务 B", isDone = false, position = 1))
+
+        dao.updatePinnedBatch(listOf(id1, id2), isPinned = true, updatedAt = 30L)
+        dao.updateArchivedBatch(listOf(id1, id2), isArchived = true, updatedAt = 40L)
+        assertEquals(true, requireNotNull(dao.getNote(id1)).isPinned)
+        assertEquals(true, requireNotNull(dao.getNote(id2)).isArchived)
+
+        val toggled = dao.setAllTodosDone(id1, isDone = true, updatedAt = 45L)
+        assertEquals(2, toggled)
+        assertTrue(dao.getTodosForNote(id1).all { it.isDone })
+
+        dao.moveToTrashBatch(listOf(id1, id2), deletedAt = 50L, updatedAt = 50L)
+        assertEquals(2, dao.getTrashedNoteIds().size)
+        assertEquals(2, dao.getAllNotesWithTodos().size)
+
+        dao.restoreFromTrashBatch(listOf(id1), updatedAt = 60L)
+        assertEquals(listOf(id2), dao.getTrashedNoteIds())
+
+        dao.deleteNotesByIds(listOf(id1, id2))
+        assertTrue(dao.getAllNotesWithTodos().isEmpty())
     }
 }

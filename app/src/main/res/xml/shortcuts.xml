@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="shortcut_new_note"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_new_note_short"
+        android:shortcutLongLabel="@string/shortcut_new_note_long">
+        <intent
+            android:action="com.example.memoapp.action.QUICK_NEW_NOTE"
+            android:targetPackage="com.example.memoapp"
+            android:targetClass="com.example.memoapp.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_voice_memo"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_btn_speak_now"
+        android:shortcutShortLabel="@string/shortcut_voice_memo_short"
+        android:shortcutLongLabel="@string/shortcut_voice_memo_long">
+        <intent
+            android:action="com.example.memoapp.action.QUICK_VOICE_MEMO"
+            android:targetPackage="com.example.memoapp"
+            android:targetClass="com.example.memoapp.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="shortcut_ai_workspace"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_compass"
+        android:shortcutShortLabel="@string/shortcut_ai_workspace_short"
+        android:shortcutLongLabel="@string/shortcut_ai_workspace_long">
+        <intent
+            android:action="com.example.memoapp.action.QUICK_AI_WORKSPACE"
+            android:targetPackage="com.example.memoapp"
+            android:targetClass="com.example.memoapp.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -61,6 +61,9 @@ fun NoteRowPreview() {
                         NoteImageEntity(id = 1L, noteId = 1L, uri = "file:///preview.image"),
                     ),
                 ),
+                highlightQuery = "设计",
+                selectionMode = true,
+                selected = true,
                 onClick = {},
             )
             ReminderSummary(

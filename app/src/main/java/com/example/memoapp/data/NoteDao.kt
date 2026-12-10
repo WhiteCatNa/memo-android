@@ -65,6 +65,13 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :noteId")
     suspend fun getNoteWithTodos(noteId: Long): NoteWithTodos?
 
+    @Transaction
+    @Query("SELECT * FROM notes ORDER BY createdAt ASC, id ASC")
+    suspend fun getAllNotesWithTodos(): List<NoteWithTodos>
+
+    @Query("SELECT * FROM tags ORDER BY createdAt ASC, id ASC")
+    suspend fun getAllTags(): List<TagEntity>
+
     @Query(
         """
         SELECT
@@ -106,6 +113,9 @@ interface NoteDao {
     @Insert
     suspend fun insertNote(note: NoteEntity): Long
 
+    @Update
+    suspend fun updateNoteEntity(note: NoteEntity)
+
     @Delete
     suspend fun deleteNote(note: NoteEntity)
 
@@ -123,8 +133,14 @@ interface NoteDao {
     @Query("UPDATE notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updatePinned(noteId: Long, isPinned: Boolean, updatedAt: Long)
 
+    @Query("UPDATE notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id IN (:noteIds)")
+    suspend fun updatePinnedBatch(noteIds: List<Long>, isPinned: Boolean, updatedAt: Long)
+
     @Query("UPDATE notes SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updateArchived(noteId: Long, isArchived: Boolean, updatedAt: Long)
+
+    @Query("UPDATE notes SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id IN (:noteIds)")
+    suspend fun updateArchivedBatch(noteIds: List<Long>, isArchived: Boolean, updatedAt: Long)
 
     @Query(
         """
@@ -139,8 +155,27 @@ interface NoteDao {
     )
     suspend fun moveToTrash(noteId: Long, deletedAt: Long, updatedAt: Long)
 
+    @Query(
+        """
+        UPDATE notes
+        SET deletedAt = :deletedAt,
+            isPinned = 0,
+            reminderAt = NULL,
+            reminderDone = 0,
+            updatedAt = :updatedAt
+        WHERE id IN (:noteIds)
+        """
+    )
+    suspend fun moveToTrashBatch(noteIds: List<Long>, deletedAt: Long, updatedAt: Long)
+
     @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun restoreFromTrash(noteId: Long, updatedAt: Long)
+
+    @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :updatedAt WHERE id IN (:noteIds)")
+    suspend fun restoreFromTrashBatch(noteIds: List<Long>, updatedAt: Long)
+
+    @Query("DELETE FROM notes WHERE id IN (:noteIds)")
+    suspend fun deleteNotesByIds(noteIds: List<Long>)
 
     @Query("SELECT id FROM notes WHERE deletedAt IS NOT NULL")
     suspend fun getTrashedNoteIds(): List<Long>
@@ -167,8 +202,29 @@ interface NoteDao {
         updatedAt: Long,
     )
 
+    @Query(
+        """
+        UPDATE notes
+        SET reminderAt = :reminderAt,
+            reminderDone = :reminderDone,
+            reminderRepeat = :reminderRepeat,
+            updatedAt = :updatedAt
+        WHERE id = :noteId
+        """
+    )
+    suspend fun updateReminderWithRepeat(
+        noteId: Long,
+        reminderAt: Long?,
+        reminderDone: Boolean,
+        reminderRepeat: String,
+        updatedAt: Long,
+    )
+
     @Query("UPDATE notes SET reminderDone = :done WHERE id = :noteId")
     suspend fun updateReminderDone(noteId: Long, done: Boolean)
+
+    @Query("SELECT * FROM notes WHERE deletedAt IS NULL AND isArchived = 0 AND reminderAt IS NOT NULL AND reminderDone = 0")
+    suspend fun getPendingReminderNotes(): List<NoteEntity>
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM todo_items WHERE noteId = :noteId")
     suspend fun maxTodoPosition(noteId: Long): Int
@@ -188,8 +244,14 @@ interface NoteDao {
     @Delete
     suspend fun deleteTodo(todo: TodoItemEntity)
 
+    @Query("DELETE FROM todo_items WHERE noteId = :noteId")
+    suspend fun deleteTodosForNote(noteId: Long)
+
     @Query("DELETE FROM todo_items WHERE noteId = :noteId AND isDone = 1")
     suspend fun deleteCompletedTodos(noteId: Long): Int
+
+    @Query("UPDATE todo_items SET isDone = :isDone, updatedAt = :updatedAt WHERE noteId = :noteId")
+    suspend fun setAllTodosDone(noteId: Long, isDone: Boolean, updatedAt: Long): Int
 
     @Query("SELECT COALESCE(MAX(position), -1) FROM note_images WHERE noteId = :noteId")
     suspend fun maxImagePosition(noteId: Long): Int
@@ -228,6 +290,13 @@ interface NoteDao {
     suspend fun replaceTagsForNote(noteId: Long, tagIds: List<Long>) {
         deleteTagsForNote(noteId)
         tagIds.forEach { tagId ->
+            insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+        }
+    }
+
+    @Transaction
+    suspend fun addTagToNotes(noteIds: List<Long>, tagId: Long) {
+        noteIds.forEach { noteId ->
             insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
         }
     }

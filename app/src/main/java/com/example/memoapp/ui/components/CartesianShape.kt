@@ -1,5 +1,6 @@
 package com.example.memoapp.ui.components
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -10,6 +11,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.PI
@@ -19,12 +21,12 @@ import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 
-val MemoCardShape: Shape = CartesianCurveShape(16.dp)
+val MemoCardShape: Shape = CartesianCurveShape(18.dp)
 val MemoDialogShape: Shape = CartesianCurveShape(22.dp)
-val MemoPillShape: Shape = CartesianCurveShape(14.dp)
+val MemoPillShape: Shape = CircleShape
 val MemoInputShape: Shape = CartesianCurveShape(14.dp)
 val MemoCompactInputShape: Shape = CartesianCurveShape(12.dp)
-val MemoBodyInputShape: Shape = CartesianCurveShape(16.dp)
+val MemoBodyInputShape: Shape = CartesianCurveShape(18.dp)
 
 /**
  * 基于超椭圆（Superellipse）曲线的连续圆角形状，
@@ -83,3 +85,14 @@ fun formatShortTime(timeMillis: Long): String =
 
 fun formatFullTime(timeMillis: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timeMillis))
+
+fun formatCompactTime(timeMillis: Long): String {
+    val nowCal = Calendar.getInstance()
+    val targetCal = Calendar.getInstance().apply { timeInMillis = timeMillis }
+    val pattern = if (nowCal.get(Calendar.YEAR) == targetCal.get(Calendar.YEAR)) {
+        "MM/dd HH:mm"
+    } else {
+        "yyyy/MM/dd HH:mm"
+    }
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timeMillis))
+}

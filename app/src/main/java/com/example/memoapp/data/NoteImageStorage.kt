@@ -1,11 +1,28 @@
 package com.example.memoapp.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+data class ImageStorageStats(
+    val fileCount: Int = 0,
+    val totalBytes: Long = 0L,
+    val oversizedCount: Int = 0,
+    val oversizedBytes: Long = 0L,
+)
+
+data class ImageOptimizationResult(
+    val compressedCount: Int = 0,
+    val bytesSaved: Long = 0L,
+    val totalBytesAfter: Long = 0L,
+)
 
 /**
  * 笔记图片本地存储抽象，统一管理应用私有目录下的图片复制与清理，
@@ -16,6 +33,11 @@ interface NoteImageStorage {
     suspend fun duplicateForNote(targetNoteId: Long, existingUri: String): String
     suspend fun deleteFile(uriString: String)
     suspend fun deleteFiles(uriStrings: List<String>)
+    suspend fun imageExists(uriString: String): Boolean = readImageBytes(uriString) != null
+    suspend fun readImageBytes(uriString: String): ByteArray? = null
+    suspend fun saveImageBytes(noteId: Long, bytes: ByteArray): String = "file:///noop/note_${noteId}.image"
+    suspend fun inspectStorageStats(): ImageStorageStats = ImageStorageStats()
+    suspend fun optimizeOversizedImages(): ImageOptimizationResult = ImageOptimizationResult()
 }
 
 /**
@@ -51,6 +73,9 @@ class AndroidNoteImageStorage(
                     target.outputStream().use { output ->
                         input.copyTo(output)
                     }
+                }
+                if (target.length() > AUTO_COMPRESS_NEW_IMPORT_BYTES) {
+                    compressImageFileInPlace(target)
                 }
                 Uri.fromFile(target).toString()
             } catch (t: Throwable) {
@@ -93,20 +118,173 @@ class AndroidNoteImageStorage(
         }
     }
 
-    private fun deleteSingleInternal(uriString: String) {
-        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
-        if (uri.scheme != "file") return
-        val path = uri.path ?: return
+    override suspend fun imageExists(uriString: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val target = resolveManagedFile(uriString) ?: return@withContext false
+            target.exists() && target.isFile && target.length() in 1L..MemoBackupCodec.MAX_BACKUP_BYTES
+        }
+
+    override suspend fun readImageBytes(uriString: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            val target = resolveManagedFile(uriString) ?: return@withContext null
+            if (!target.exists() || !target.isFile) return@withContext null
+            val size = target.length()
+            if (size <= 0L || size > MemoBackupCodec.MAX_BACKUP_BYTES) return@withContext null
+            runCatching { target.readBytes() }.getOrNull()
+        }
+
+    override suspend fun saveImageBytes(noteId: Long, bytes: ByteArray): String =
+        withContext(Dispatchers.IO) {
+            require(bytes.size <= MemoBackupCodec.MAX_BACKUP_BYTES) { "图片超过 20MB 上限" }
+            val uniqueSuffix = UUID.randomUUID().toString().substring(0, 8)
+            val target = File(imageDir, "note_${noteId}_${System.currentTimeMillis()}_$uniqueSuffix.image")
+            try {
+                target.writeBytes(bytes)
+                Uri.fromFile(target).toString()
+            } catch (t: Throwable) {
+                if (target.exists()) {
+                    target.delete()
+                }
+                throw t
+            }
+        }
+
+    override suspend fun inspectStorageStats(): ImageStorageStats =
+        withContext(Dispatchers.IO) {
+            val files = imageDir.listFiles()?.filter { it.isFile && it.name.endsWith(".image") }.orEmpty()
+            var totalBytes = 0L
+            var oversizedCount = 0
+            var oversizedBytes = 0L
+            files.forEach { file ->
+                val len = file.length().coerceAtLeast(0L)
+                totalBytes += len
+                if (len > OVERSIZED_THRESHOLD_BYTES) {
+                    oversizedCount++
+                    oversizedBytes += len
+                }
+            }
+            ImageStorageStats(
+                fileCount = files.size,
+                totalBytes = totalBytes,
+                oversizedCount = oversizedCount,
+                oversizedBytes = oversizedBytes,
+            )
+        }
+
+    override suspend fun optimizeOversizedImages(): ImageOptimizationResult =
+        withContext(Dispatchers.IO) {
+            val files = imageDir.listFiles()?.filter { it.isFile && it.name.endsWith(".image") }.orEmpty()
+            var compressedCount = 0
+            var bytesSaved = 0L
+            var totalAfter = 0L
+            files.forEach { file ->
+                val before = file.length().coerceAtLeast(0L)
+                if (before > OVERSIZED_THRESHOLD_BYTES) {
+                    val saved = compressImageFileInPlace(file)
+                    if (saved > 0L) {
+                        compressedCount++
+                        bytesSaved += saved
+                    }
+                }
+                totalAfter += file.length().coerceAtLeast(0L)
+            }
+            ImageOptimizationResult(
+                compressedCount = compressedCount,
+                bytesSaved = bytesSaved,
+                totalBytesAfter = totalAfter,
+            )
+        }
+
+    private fun compressImageFileInPlace(target: File): Long {
+        val before = target.length()
+        if (before <= 0L) return 0L
+        val tempFile = File(target.parentFile, "${target.name}.tmp")
+        var bitmap: Bitmap? = null
+        var rotated: Bitmap? = null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(target.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return 0L
+
+            val sampleSize = ImageTransformHelper.calculateInSampleSize(
+                width = bounds.outWidth,
+                height = bounds.outHeight,
+                maxDimension = MAX_OPTIMIZED_DIMENSION,
+            )
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            bitmap = BitmapFactory.decodeFile(target.absolutePath, decodeOpts) ?: return 0L
+
+            val exifOrientation = runCatching {
+                ExifInterface(target.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
+            val transform = ImageTransformHelper.computeExifTransform(exifOrientation)
+
+            val outputBitmap = if (transform.rotationDegrees != 0f || transform.flipHorizontal) {
+                val matrix = Matrix().apply {
+                    if (transform.flipHorizontal) postScale(-1f, 1f)
+                    if (transform.rotationDegrees != 0f) postRotate(transform.rotationDegrees)
+                }
+                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                    rotated = it
+                }
+            } else {
+                bitmap
+            }
+
+            tempFile.outputStream().use { out ->
+                outputBitmap.compress(Bitmap.CompressFormat.JPEG, OPTIMIZED_JPEG_QUALITY, out)
+            }
+
+            val after = tempFile.length()
+            if (after in 1 until before) {
+                if (tempFile.renameTo(target)) {
+                    before - after
+                } else {
+                    tempFile.copyTo(target, overwrite = true)
+                    tempFile.delete()
+                    before - target.length()
+                }
+            } else {
+                tempFile.delete()
+                0L
+            }
+        } catch (_: Throwable) {
+            tempFile.delete()
+            0L
+        } finally {
+            if (rotated != null && rotated !== bitmap) rotated?.recycle()
+            bitmap?.recycle()
+            if (tempFile.exists()) tempFile.delete()
+        }
+    }
+
+    private fun resolveManagedFile(uriString: String): File? {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        if (uri.scheme != "file") return null
+        val path = uri.path ?: return null
         val target = File(path)
-        // 安全校验：仅允许删除应用私有 note_images 目录下的文件
-        val canonicalDir = runCatching { imageDir.canonicalPath }.getOrNull() ?: return
-        val canonicalTarget = runCatching { target.canonicalPath }.getOrNull() ?: return
-        if (canonicalTarget.startsWith(canonicalDir + File.separator) && target.exists()) {
+        // 安全校验：仅允许访问应用私有 note_images 目录下的文件
+        val canonicalDir = runCatching { imageDir.canonicalPath }.getOrNull() ?: return null
+        val canonicalTarget = runCatching { target.canonicalPath }.getOrNull() ?: return null
+        if (!canonicalTarget.startsWith(canonicalDir + File.separator)) return null
+        return target
+    }
+
+    private fun deleteSingleInternal(uriString: String) {
+        val target = resolveManagedFile(uriString) ?: return
+        if (target.exists()) {
             target.delete()
         }
     }
 
     companion object {
         const val IMAGE_DIR_NAME = "note_images"
+        const val OVERSIZED_THRESHOLD_BYTES = 1_500_000L
+        private const val AUTO_COMPRESS_NEW_IMPORT_BYTES = 2_000_000L
+        private const val MAX_OPTIMIZED_DIMENSION = 1920
+        private const val OPTIMIZED_JPEG_QUALITY = 85
     }
 }

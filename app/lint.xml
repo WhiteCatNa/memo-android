@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- memo_background.png 通过 android.resource:// URI 在 UiScreenshotTest 中动态引用 -->
+    <issue id="UnusedResources">
+        <ignore path="src/main/res/drawable-nodpi/memo_background.png" />
+    </issue>
+</lint>

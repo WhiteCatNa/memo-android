@@ -82,6 +82,14 @@ internal class FakeNoteDao : NoteDao {
     override suspend fun getNoteWithTodos(noteId: Long): NoteWithTodos? =
         buildNoteWithTodos(state.value, noteId)
 
+    override suspend fun getAllNotesWithTodos(): List<NoteWithTodos> =
+        state.value.notes
+            .sortedWith(compareBy({ it.createdAt }, { it.id }))
+            .mapNotNull { buildNoteWithTodos(state.value, it.id) }
+
+    override suspend fun getAllTags(): List<TagEntity> =
+        state.value.tags.sortedWith(compareBy({ it.createdAt }, { it.id }))
+
     override fun observeNoteCounts(): Flow<NoteCounts> =
         state.map { db ->
             val active = db.notes.filter { it.deletedAt == null && !it.isArchived }
@@ -116,6 +124,12 @@ internal class FakeNoteDao : NoteDao {
         return id
     }
 
+    override suspend fun updateNoteEntity(note: NoteEntity) {
+        state.value = state.value.copy(
+            notes = state.value.notes.map { if (it.id == note.id) note else it },
+        )
+    }
+
     override suspend fun deleteNote(note: NoteEntity) {
         val current = state.value
         state.value = current.copy(
@@ -134,8 +148,18 @@ internal class FakeNoteDao : NoteDao {
         updateNote(noteId) { it.copy(isPinned = isPinned, updatedAt = updatedAt) }
     }
 
+    override suspend fun updatePinnedBatch(noteIds: List<Long>, isPinned: Boolean, updatedAt: Long) {
+        val targetIds = noteIds.toSet()
+        updateNotes(targetIds) { it.copy(isPinned = isPinned, updatedAt = updatedAt) }
+    }
+
     override suspend fun updateArchived(noteId: Long, isArchived: Boolean, updatedAt: Long) {
         updateNote(noteId) { it.copy(isArchived = isArchived, updatedAt = updatedAt) }
+    }
+
+    override suspend fun updateArchivedBatch(noteIds: List<Long>, isArchived: Boolean, updatedAt: Long) {
+        val targetIds = noteIds.toSet()
+        updateNotes(targetIds) { it.copy(isArchived = isArchived, updatedAt = updatedAt) }
     }
 
     override suspend fun moveToTrash(noteId: Long, deletedAt: Long, updatedAt: Long) {
@@ -150,8 +174,37 @@ internal class FakeNoteDao : NoteDao {
         }
     }
 
+    override suspend fun moveToTrashBatch(noteIds: List<Long>, deletedAt: Long, updatedAt: Long) {
+        val targetIds = noteIds.toSet()
+        updateNotes(targetIds) {
+            it.copy(
+                deletedAt = deletedAt,
+                isPinned = false,
+                reminderAt = null,
+                reminderDone = false,
+                updatedAt = updatedAt,
+            )
+        }
+    }
+
     override suspend fun restoreFromTrash(noteId: Long, updatedAt: Long) {
         updateNote(noteId) { it.copy(deletedAt = null, updatedAt = updatedAt) }
+    }
+
+    override suspend fun restoreFromTrashBatch(noteIds: List<Long>, updatedAt: Long) {
+        val targetIds = noteIds.toSet()
+        updateNotes(targetIds) { it.copy(deletedAt = null, updatedAt = updatedAt) }
+    }
+
+    override suspend fun deleteNotesByIds(noteIds: List<Long>) {
+        val targetIds = noteIds.toSet()
+        val current = state.value
+        state.value = current.copy(
+            notes = current.notes.filterNot { it.id in targetIds },
+            todos = current.todos.filterNot { it.noteId in targetIds },
+            images = current.images.filterNot { it.noteId in targetIds },
+            crossRefs = current.crossRefs.filterNot { it.noteId in targetIds }.toSet(),
+        )
     }
 
     override suspend fun getTrashedNoteIds(): List<Long> =
@@ -176,9 +229,29 @@ internal class FakeNoteDao : NoteDao {
         updateNote(noteId) { it.copy(reminderAt = reminderAt, reminderDone = reminderDone, updatedAt = updatedAt) }
     }
 
+    override suspend fun updateReminderWithRepeat(
+        noteId: Long,
+        reminderAt: Long?,
+        reminderDone: Boolean,
+        reminderRepeat: String,
+        updatedAt: Long,
+    ) {
+        updateNote(noteId) {
+            it.copy(
+                reminderAt = reminderAt,
+                reminderDone = reminderDone,
+                reminderRepeat = reminderRepeat,
+                updatedAt = updatedAt,
+            )
+        }
+    }
+
     override suspend fun updateReminderDone(noteId: Long, done: Boolean) {
         updateNote(noteId) { it.copy(reminderDone = done) }
     }
+
+    override suspend fun getPendingReminderNotes(): List<NoteEntity> =
+        state.value.notes.filter { !it.isTrashed && !it.isArchived && it.reminderAt != null && !it.reminderDone }
 
     override suspend fun maxTodoPosition(noteId: Long): Int =
         state.value.todos.filter { it.noteId == noteId }.maxOfOrNull { it.position } ?: -1
@@ -211,6 +284,10 @@ internal class FakeNoteDao : NoteDao {
         state.value = state.value.copy(todos = state.value.todos.filterNot { it.id == todo.id })
     }
 
+    override suspend fun deleteTodosForNote(noteId: Long) {
+        state.value = state.value.copy(todos = state.value.todos.filterNot { it.noteId == noteId })
+    }
+
     override suspend fun deleteCompletedTodos(noteId: Long): Int {
         val current = state.value.todos
         val remaining = current.filterNot { it.noteId == noteId && it.isDone }
@@ -219,6 +296,22 @@ internal class FakeNoteDao : NoteDao {
             state.value = state.value.copy(todos = remaining)
         }
         return removed
+    }
+
+    override suspend fun setAllTodosDone(noteId: Long, isDone: Boolean, updatedAt: Long): Int {
+        var changed = 0
+        val updatedTodos = state.value.todos.map { item ->
+            if (item.noteId == noteId) {
+                changed++
+                item.copy(isDone = isDone, updatedAt = updatedAt)
+            } else {
+                item
+            }
+        }
+        if (changed > 0) {
+            state.value = state.value.copy(todos = updatedTodos)
+        }
+        return changed
     }
 
     override suspend fun maxImagePosition(noteId: Long): Int =
@@ -273,9 +366,21 @@ internal class FakeNoteDao : NoteDao {
         )
     }
 
+    override suspend fun addTagToNotes(noteIds: List<Long>, tagId: Long) {
+        val additions = noteIds.map { noteId -> NoteTagCrossRef(noteId = noteId, tagId = tagId) }
+        state.value = state.value.copy(crossRefs = state.value.crossRefs + additions)
+    }
+
     private fun updateNote(noteId: Long, transform: (NoteEntity) -> NoteEntity) {
         state.value = state.value.copy(
             notes = state.value.notes.map { if (it.id == noteId) transform(it) else it },
+        )
+    }
+
+    private fun updateNotes(noteIds: Set<Long>, transform: (NoteEntity) -> NoteEntity) {
+        if (noteIds.isEmpty()) return
+        state.value = state.value.copy(
+            notes = state.value.notes.map { if (it.id in noteIds) transform(it) else it },
         )
     }
 
