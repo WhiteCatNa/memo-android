@@ -212,7 +212,7 @@ fun AiVoiceMemoSheet(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = if (previewDraft == null) "素笺 AI · 语音速记" else "确认 AI 整理结果",
+                    text = if (previewDraft == null) "白猫 AI · 语音速记" else "确认 AI 整理结果",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

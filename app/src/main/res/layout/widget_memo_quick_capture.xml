@@ -59,7 +59,7 @@
         android:background="@drawable/widget_pill_bg"
         android:gravity="center"
         android:maxLines="1"
-        android:text="素笺AI"
+        android:text="白猫AI"
         android:textColor="#FFD45D86"
         android:textSize="12sp"
         android:textStyle="bold" />

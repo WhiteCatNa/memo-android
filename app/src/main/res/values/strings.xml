@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">备忘录</string>
+    <string name="app_name">白猫手帐</string>
     <string name="shortcut_new_note_short">新建笔记</string>
     <string name="shortcut_new_note_long">快速新建一条备忘录</string>
     <string name="shortcut_voice_memo_short">语音速记</string>
     <string name="shortcut_voice_memo_long">AI 语音速记生成备忘录</string>
-    <string name="shortcut_ai_workspace_short">素笺 AI</string>
+    <string name="shortcut_ai_workspace_short">白猫 AI</string>
     <string name="shortcut_ai_workspace_long">打开全局 AI 对话与操作</string>
     <string name="widget_overview_description">在桌面查看待提醒与未完成待办，支持直接勾选完成</string>
     <string name="widget_quick_capture_description">一键新建笔记、语音速记、拍照识图或唤起全局 AI</string>

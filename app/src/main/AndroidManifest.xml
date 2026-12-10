@@ -18,9 +18,9 @@
         android:name=".MemoApplication"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.MemoApp">
         <activity
@@ -70,7 +70,7 @@
         <receiver
             android:name=".widget.MemoOverviewWidgetProvider"
             android:exported="true"
-            android:label="素笺 · 今日待办与提醒">
+            android:label="白猫手帐 · 今日待办与提醒">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -82,7 +82,7 @@
         <receiver
             android:name=".widget.MemoQuickCaptureWidgetProvider"
             android:exported="true"
-            android:label="素笺 · 一键速记">
+            android:label="白猫手帐 · 一键速记">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

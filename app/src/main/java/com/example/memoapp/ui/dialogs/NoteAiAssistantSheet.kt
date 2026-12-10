@@ -231,7 +231,7 @@ fun NoteAiAssistantSheet(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "素笺 AI · 笔记助手",
+                    text = "白猫 AI · 笔记助手",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

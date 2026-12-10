@@ -340,7 +340,7 @@ fun AiWorkspaceSheet(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "素笺 AI",
+                    text = "白猫 AI",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

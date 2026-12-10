@@ -252,7 +252,7 @@ fun AppearanceDialog(
                                 onClick = { onSelectFontScaleMode(option) },
                                 modifier = Modifier.weight(1f),
                                 preview = {
-                                    Text("素笺", fontSize = (18f * option.scale).sp)
+                                    Text("白猫手帐", fontSize = (14f * option.scale).sp)
                                 },
                             )
                         }

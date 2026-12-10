@@ -1912,7 +1912,7 @@ private fun MemoDrawer(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = "素笺 · ${backgroundSettings.preset.label}",
+                            text = "白猫手帐 · ${backgroundSettings.preset.label}",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,

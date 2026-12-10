@@ -210,7 +210,7 @@ fun VisionCaptureMemoSheet(
                     tint = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = if (previewDraft == null) "素笺 AI · 拍照识图建笔记" else "核对识图结果",
+                    text = if (previewDraft == null) "白猫 AI · 拍照识图建笔记" else "核对识图结果",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,

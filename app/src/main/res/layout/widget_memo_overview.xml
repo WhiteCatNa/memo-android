@@ -21,7 +21,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="素笺 · 今日待办与提醒"
+            android:text="白猫手帐 · 今日待办与提醒"
             android:textColor="#FF35232C"
             android:textSize="14sp"
             android:textStyle="bold" />

@@ -138,7 +138,7 @@ fun AiSettingsDialog(
         onDismissRequest = ::dismissDialog,
         shape = MemoDialogShape,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("素笺 AI · 服务设置") },
+        title = { Text("白猫 AI · 服务设置") },
         text = {
             Column(
                 modifier = Modifier
@@ -512,7 +512,7 @@ fun AiSettingsDialog(
                             speaker.stop()
                         } else {
                             speaker.speak(
-                                rawMarkdown = "你好，我是素笺 AI 助手，可以为你管理并朗读全部备忘录。",
+                                rawMarkdown = "你好，我是白猫手帐 AI 助手，可以为你管理并朗读全部备忘录。",
                                 utteranceId = "settings_tts_preview",
                                 speechRate = ttsSpeechRate,
                             )

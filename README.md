@@ -1,6 +1,6 @@
-# 备忘录安卓最小可用版
+# 白猫手帐（WhiteCat Note）
 
-一个本地优先的安卓备忘录最小可用版本，使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
+一个本地优先的轻二次元风安卓手帐与 AI 备忘录应用，使用 Kotlin、Jetpack Compose、Room、AlarmManager 和 WorkManager 构建。
 
 ## 功能
 
