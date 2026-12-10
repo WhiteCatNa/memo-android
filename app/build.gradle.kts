@@ -19,6 +19,9 @@ fun localProp(name: String): String =
         .replace("\\", "\\\\")
         .replace("\"", "\\\"")
 
+fun rawLocalProp(name: String): String =
+    localProps.getProperty(name, "").trim()
+
 android {
     namespace = "com.example.memoapp"
     compileSdk = 35
@@ -27,8 +30,8 @@ android {
         applicationId = "com.example.memoapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -38,6 +41,20 @@ android {
         buildConfigField("String", "LOCAL_VISION_API_KEY", "\"\"")
         buildConfigField("String", "LOCAL_VISION_BASE_URL", "\"\"")
         buildConfigField("String", "LOCAL_VISION_MODEL", "\"\"")
+    }
+
+    val releaseStoreFile = rawLocalProp("memo.release.storeFile")
+    val hasReleaseSigning = releaseStoreFile.isNotBlank() && file(releaseStoreFile).exists()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = rawLocalProp("memo.release.storePassword")
+                keyAlias = rawLocalProp("memo.release.keyAlias")
+                keyPassword = rawLocalProp("memo.release.keyPassword")
+            }
+        }
     }
 
     buildTypes {
@@ -50,6 +67,9 @@ android {
             buildConfigField("String", "LOCAL_VISION_MODEL", "\"${localProp("memo.vision.model")}\"")
         }
         release {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -6,3 +6,7 @@
 /app/build/
 /local.properties
 .DS_Store
+*.jks
+*.keystore
+*.apk
+/keystore/

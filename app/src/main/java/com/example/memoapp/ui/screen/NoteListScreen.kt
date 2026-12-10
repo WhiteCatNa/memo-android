@@ -58,6 +58,7 @@ import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.Mic
@@ -153,6 +154,7 @@ import com.example.memoapp.ui.dialogs.AiSettingsDialog
 import com.example.memoapp.ui.dialogs.AiVoiceMemoSheet
 import com.example.memoapp.ui.dialogs.AiWorkspaceSheet
 import com.example.memoapp.ui.dialogs.BatchTagDialog
+import com.example.memoapp.ui.dialogs.AboutDialog
 import com.example.memoapp.ui.dialogs.AppearanceDialog
 import com.example.memoapp.ui.dialogs.TagManagerDialog
 import com.example.memoapp.ui.dialogs.VisionCaptureMemoSheet
@@ -203,6 +205,7 @@ fun NoteListScreen(
     var showOverflowMenu by rememberSaveable { mutableStateOf(false) }
     var showTemplateSheet by rememberSaveable { mutableStateOf(false) }
     var showAppearanceDialog by rememberSaveable { mutableStateOf(false) }
+    var showAboutDialog by rememberSaveable { mutableStateOf(false) }
     var showAiVoiceSheet by rememberSaveable { mutableStateOf(false) }
     var showAiSettingsDialog by rememberSaveable { mutableStateOf(false) }
     var showAiWorkspaceSheet by rememberSaveable { mutableStateOf(false) }
@@ -651,6 +654,12 @@ fun NoteListScreen(
                 }
             },
             onDismiss = { showAiVoiceSheet = false },
+        )
+    }
+
+    if (showAboutDialog) {
+        AboutDialog(
+            onDismiss = { showAboutDialog = false },
         )
     }
 
@@ -1171,6 +1180,16 @@ fun NoteListScreen(
                                         onClick = {
                                             showOverflowMenu = false
                                             launchImportBackup()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("关于白猫手帐") },
+                                        leadingIcon = {
+                                            Icon(Icons.Outlined.Info, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showAboutDialog = true
                                         },
                                     )
                                 }
