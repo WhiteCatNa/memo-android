@@ -103,4 +103,4 @@ memo.release.keyPassword=你的密钥密码
 - **数据层**：Room SQLite（全文检索、标签多对多关联、版本历史快照）+ 应用私有文件管理
 - **并发与后台**：Kotlin Coroutines / Flow、WorkManager 提醒调度
 - **网络与 AI 客户端**：OkHttp + OpenAI-compatible REST 解析 + `MemoAiCommander` 跨笔记工具执行引擎
-- **开源许可**：[MIT License](./LICENSE)
+- **开源许可**：源代码采用 [MIT License](./LICENSE)；内置字体「霞鹜文楷（LXGW WenKai）」及其他第三方依赖许可详见 [THIRD_PARTY_LICENSES.md](./THIRD_PARTY_LICENSES.md)
