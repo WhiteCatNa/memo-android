@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,15 +54,54 @@ fun TagManagerDialog(
     onDeleteTag: (TagEntity) -> Unit,
     manageOnly: Boolean = false,
 ) {
-    var selectedIds by remember(selectedTags) {
-        mutableStateOf(selectedTags.map { it.id }.toSet())
+    var selectedIds by remember {
+        mutableStateOf(selectedTags.mapNotNull { tag -> tag.id.takeIf { it > 0L } }.toSet())
     }
+    var knownTagIds by remember {
+        mutableStateOf(allTags.mapNotNull { tag -> tag.id.takeIf { it > 0L } }.toSet())
+    }
+    var pendingCreatedTagIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var isCreatingTag by remember { mutableStateOf(false) }
+    var pendingCreatedNamesLower by remember { mutableStateOf<Set<String>>(emptySet()) }
     var newName by remember { mutableStateOf("") }
     var editingTag by remember { mutableStateOf<TagEntity?>(null) }
     var deletingTag by remember { mutableStateOf<TagEntity?>(null) }
-    val duplicateNewName = remember(newName, allTags) {
+
+    LaunchedEffect(allTags) {
+        val currentIds = allTags.mapNotNull { tag -> tag.id.takeIf { it > 0L } }.toSet()
+        val removedIds = knownTagIds - currentIds
+        if (removedIds.isNotEmpty()) {
+            selectedIds = selectedIds - removedIds
+            pendingCreatedTagIds = pendingCreatedTagIds - removedIds
+        }
+        pendingCreatedTagIds = pendingCreatedTagIds - currentIds
+        knownTagIds = currentIds
+        if (pendingCreatedNamesLower.isNotEmpty()) {
+            val currentLowerNames = allTags.mapTo(hashSetOf()) { it.name.trim().lowercase() }
+            pendingCreatedNamesLower = pendingCreatedNamesLower - currentLowerNames
+        }
+    }
+
+    val validTagIds = remember(allTags, pendingCreatedTagIds) {
+        buildSet {
+            allTags.forEach { tag ->
+                if (tag.id > 0L) add(tag.id)
+            }
+            pendingCreatedTagIds.forEach { id ->
+                if (id > 0L) add(id)
+            }
+        }
+    }
+    val effectiveSelectedIds = remember(selectedIds, validTagIds) {
+        selectedIds.filterTo(linkedSetOf()) { it > 0L && it in validTagIds }
+    }
+    val duplicateNewName = remember(newName, allTags, pendingCreatedNamesLower) {
         val trimmed = newName.trim()
-        trimmed.isNotEmpty() && allTags.any { it.name.trim().equals(trimmed, ignoreCase = true) }
+        val lower = trimmed.lowercase()
+        trimmed.isNotEmpty() && (
+            lower in pendingCreatedNamesLower ||
+                allTags.any { it.name.trim().equals(trimmed, ignoreCase = true) }
+            )
     }
 
     editingTag?.let { tag ->
@@ -98,6 +138,7 @@ fun TagManagerDialog(
                 TextButton(
                     onClick = {
                         selectedIds = selectedIds - tag.id
+                        pendingCreatedTagIds = pendingCreatedTagIds - tag.id
                         deletingTag = null
                         onDeleteTag(tag)
                     },
@@ -136,7 +177,7 @@ fun TagManagerDialog(
                         )
                     } else {
                         allTags.forEach { tag ->
-                            val isSelected = selectedIds.contains(tag.id)
+                            val isSelected = effectiveSelectedIds.contains(tag.id)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -237,14 +278,23 @@ fun TagManagerDialog(
                         ),
                     )
                     IconButton(
-                        enabled = newName.isNotBlank() && !duplicateNewName,
+                        enabled = !isCreatingTag && newName.isNotBlank() && !duplicateNewName,
                         onClick = {
                             val name = newName.trim()
-                            if (name.isNotBlank() && !duplicateNewName) {
-                                onCreateTag(name, TagEntity.DEFAULT_ICON) { tagId ->
-                                    selectedIds = selectedIds + tagId
-                                }
+                            val lower = name.lowercase()
+                            if (!isCreatingTag && name.isNotBlank() && !duplicateNewName && lower !in pendingCreatedNamesLower) {
+                                isCreatingTag = true
+                                pendingCreatedNamesLower = pendingCreatedNamesLower + lower
                                 newName = ""
+                                onCreateTag(name, TagEntity.DEFAULT_ICON) { tagId ->
+                                    isCreatingTag = false
+                                    if (!manageOnly && tagId > 0L) {
+                                        selectedIds = selectedIds + tagId
+                                        pendingCreatedTagIds = pendingCreatedTagIds + tagId
+                                    } else if (tagId <= 0L) {
+                                        pendingCreatedNamesLower = pendingCreatedNamesLower - lower
+                                    }
+                                }
                             }
                         },
                     ) {
@@ -269,8 +319,8 @@ fun TagManagerDialog(
                     Text("完成")
                 }
             } else {
-                TextButton(onClick = { onApply(selectedIds.toList()) }) {
-                    Text("应用（${selectedIds.size}）")
+                TextButton(onClick = { onApply(effectiveSelectedIds.toList()) }) {
+                    Text("应用（${effectiveSelectedIds.size}）")
                 }
             }
         },
@@ -357,6 +407,7 @@ internal fun BatchTagDialog(
     onCreateAndApply: (String) -> Unit,
 ) {
     var newTagName by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
     val trimmed = newTagName.trim()
     val duplicateExists = trimmed.isNotEmpty() && allTags.any { it.name.trim().equals(trimmed, ignoreCase = true) }
 
@@ -381,7 +432,12 @@ internal fun BatchTagDialog(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onSelectTag(tag) },
+                                    .clickable(enabled = !isSubmitting) {
+                                        if (!isSubmitting) {
+                                            isSubmitting = true
+                                            onSelectTag(tag)
+                                        }
+                                    },
                                 shape = MemoCompactInputShape,
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -415,6 +471,7 @@ internal fun BatchTagDialog(
                     OutlinedTextField(
                         value = newTagName,
                         onValueChange = { newTagName = it },
+                        enabled = !isSubmitting,
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                         isError = duplicateExists,
@@ -426,10 +483,13 @@ internal fun BatchTagDialog(
                         ),
                     )
                     IconButton(
-                        enabled = trimmed.isNotEmpty() && !duplicateExists,
+                        enabled = !isSubmitting && trimmed.isNotEmpty() && !duplicateExists,
                         onClick = {
-                            if (trimmed.isNotEmpty() && !duplicateExists) {
-                                onCreateAndApply(trimmed)
+                            if (!isSubmitting && trimmed.isNotEmpty() && !duplicateExists) {
+                                isSubmitting = true
+                                val nameToCreate = trimmed
+                                newTagName = ""
+                                onCreateAndApply(nameToCreate)
                             }
                         },
                     ) {

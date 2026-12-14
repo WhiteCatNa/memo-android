@@ -259,8 +259,8 @@ fun AppearanceDialog(
                     }
                 }
 
-                if (onOptimizeStorage != null && storageStats != null) {
-                    val stats = storageStats!!
+                val stats = storageStats
+                if (onOptimizeStorage != null && stats != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -383,6 +383,7 @@ private fun BackgroundPresetChip(
                 contentAlignment = Alignment.Center,
             ) {
                 val resId = preset.drawableResOrNull()
+                val loadedThumb = thumbBitmap
                 when {
                     resId != null -> {
                         Image(
@@ -392,9 +393,9 @@ private fun BackgroundPresetChip(
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
-                    preset == BackgroundPreset.CUSTOM_IMAGE && thumbBitmap != null -> {
+                    preset == BackgroundPreset.CUSTOM_IMAGE && loadedThumb != null -> {
                         Image(
-                            bitmap = requireNotNull(thumbBitmap),
+                            bitmap = loadedThumb,
                             contentDescription = preset.label,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -522,6 +523,7 @@ private suspend fun decodeThumbnailBitmap(path: String): ImageBitmap? =
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
             val sampleSize = ImageTransformHelper.calculateInSampleSize(
                 width = bounds.outWidth,
                 height = bounds.outHeight,

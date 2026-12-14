@@ -30,6 +30,7 @@ import com.example.memoapp.ui.screen.NoteEditorScreen
 import com.example.memoapp.ui.screen.NoteListScreen
 import com.example.memoapp.widget.MemoWidgetRefresher
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 
 @Composable
 fun MemoApp(
@@ -37,6 +38,8 @@ fun MemoApp(
     initialNoteId: Long?,
     openNoteRequestSeq: Long = 0L,
     sharedNoteBannerSeq: Long = 0L,
+    sharedImageBannerSeq: Long = 0L,
+    sharedImageBannerMessage: String? = null,
     quickActionType: String? = null,
     quickActionSeq: Long = 0L,
     onRequestNotificationPermission: () -> Unit,
@@ -45,9 +48,11 @@ fun MemoApp(
     var isSelectedNoteNew by rememberSaveable { mutableStateOf(false) }
     var handledOpenNoteSeq by rememberSaveable { mutableLongStateOf(0L) }
     var handledSharedBannerSeq by rememberSaveable { mutableLongStateOf(0L) }
+    var handledSharedImageBannerSeq by rememberSaveable { mutableLongStateOf(0L) }
+    var lastSharedImageBannerMessage by rememberSaveable { mutableStateOf<String?>(null) }
     var handledQuickActionSeq by rememberSaveable { mutableLongStateOf(0L) }
-    var listQuickAction by remember { mutableStateOf<String?>(null) }
-    var listQuickActionTriggerSeq by remember { mutableLongStateOf(0L) }
+    var listQuickAction by rememberSaveable { mutableStateOf<String?>(null) }
+    var listQuickActionTriggerSeq by rememberSaveable { mutableLongStateOf(0L) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -55,6 +60,7 @@ fun MemoApp(
     LaunchedEffect(openNoteRequestSeq, initialNoteId) {
         if (openNoteRequestSeq > handledOpenNoteSeq && initialNoteId != null) {
             handledOpenNoteSeq = openNoteRequestSeq
+            listQuickAction = null
             selectedNoteId = initialNoteId
             isSelectedNoteNew = false
         }
@@ -64,6 +70,7 @@ fun MemoApp(
         if (quickActionSeq > handledQuickActionSeq && quickActionType != null) {
             handledQuickActionSeq = quickActionSeq
             if (quickActionType == MemoWidgetRefresher.ACTION_QUICK_NEW_NOTE) {
+                listQuickAction = null
                 viewModel.createNote { newId ->
                     selectedNoteId = newId
                     isSelectedNoteNew = true
@@ -82,6 +89,19 @@ fun MemoApp(
             handledSharedBannerSeq = sharedNoteBannerSeq
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar("已从分享创建备忘录")
+        }
+    }
+
+    LaunchedEffect(sharedImageBannerSeq, sharedImageBannerMessage) {
+        if (sharedImageBannerSeq > handledSharedImageBannerSeq) {
+            val message = sharedImageBannerMessage
+                ?.takeIf { it.isNotBlank() }
+                ?: lastSharedImageBannerMessage
+                ?: "已从分享图片创建备忘录"
+            lastSharedImageBannerMessage = message
+            handledSharedImageBannerSeq = sharedImageBannerSeq
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(message)
         }
     }
 
@@ -131,10 +151,24 @@ fun MemoApp(
                     quickActionType = listQuickAction,
                     quickActionSeq = listQuickActionTriggerSeq,
                     onOpenNote = { noteId, isNew ->
+                        listQuickAction = null
                         selectedNoteId = noteId
                         isSelectedNoteNew = isNew
                     },
                 )
+                LaunchedEffect(listQuickActionTriggerSeq, listQuickAction) {
+                    val actionToConsume = listQuickAction ?: return@LaunchedEffect
+                    val seqToConsume = listQuickActionTriggerSeq
+                    if (selectedNoteId == null) {
+                        yield()
+                        if (selectedNoteId == null &&
+                            listQuickAction == actionToConsume &&
+                            listQuickActionTriggerSeq == seqToConsume
+                        ) {
+                            listQuickAction = null
+                        }
+                    }
+                }
             } else {
                 NoteEditorScreen(
                     viewModel = viewModel,

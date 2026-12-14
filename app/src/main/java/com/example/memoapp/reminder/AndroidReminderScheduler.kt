@@ -55,12 +55,21 @@ class AndroidReminderScheduler(
     private fun scheduleAlarm(noteId: Long, triggerAtMillis: Long) {
         val manager = alarmManager ?: return
         val pendingIntent = buildAlarmPendingIntent(noteId)
-        runCatching {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || manager.canScheduleExactAlarms()) {
+        val canUseExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            runCatching { manager.canScheduleExactAlarms() }.getOrDefault(false)
+        if (canUseExact) {
+            val exactScheduled = try {
                 manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
-            } else {
-                manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: Throwable) {
+                false
             }
+            if (exactScheduled) return
+        }
+        runCatching {
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
         }
     }
 

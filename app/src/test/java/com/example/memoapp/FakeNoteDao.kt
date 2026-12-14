@@ -7,6 +7,7 @@ import com.example.memoapp.data.NoteImageEntity
 import com.example.memoapp.data.NoteTagCrossRef
 import com.example.memoapp.data.NoteWithTags
 import com.example.memoapp.data.NoteWithTodos
+import com.example.memoapp.data.ReminderRepeatRule
 import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TagWithCount
 import com.example.memoapp.data.TodoItemEntity
@@ -22,6 +23,7 @@ internal class FakeNoteDao : NoteDao {
     private var nextTodoId = 1L
     private var nextImageId = 1L
     private var nextTagId = 1L
+    private var inTransaction = false
 
     private val state = MutableStateFlow(DbState())
 
@@ -169,6 +171,7 @@ internal class FakeNoteDao : NoteDao {
                 isPinned = false,
                 reminderAt = null,
                 reminderDone = false,
+                reminderRepeat = ReminderRepeatRule.NONE.name,
                 updatedAt = updatedAt,
             )
         }
@@ -182,6 +185,7 @@ internal class FakeNoteDao : NoteDao {
                 isPinned = false,
                 reminderAt = null,
                 reminderDone = false,
+                reminderRepeat = ReminderRepeatRule.NONE.name,
                 updatedAt = updatedAt,
             )
         }
@@ -369,6 +373,31 @@ internal class FakeNoteDao : NoteDao {
     override suspend fun addTagToNotes(noteIds: List<Long>, tagId: Long) {
         val additions = noteIds.map { noteId -> NoteTagCrossRef(noteId = noteId, tagId = tagId) }
         state.value = state.value.copy(crossRefs = state.value.crossRefs + additions)
+    }
+
+    override suspend fun runInTransaction(block: suspend () -> Unit) {
+        if (inTransaction) {
+            block()
+            return
+        }
+        val snapshot = state.value
+        val prevNoteId = nextNoteId
+        val prevTodoId = nextTodoId
+        val prevImageId = nextImageId
+        val prevTagId = nextTagId
+        inTransaction = true
+        try {
+            block()
+        } catch (t: Throwable) {
+            state.value = snapshot
+            nextNoteId = prevNoteId
+            nextTodoId = prevTodoId
+            nextImageId = prevImageId
+            nextTagId = prevTagId
+            throw t
+        } finally {
+            inTransaction = false
+        }
     }
 
     private fun updateNote(noteId: Long, transform: (NoteEntity) -> NoteEntity) {

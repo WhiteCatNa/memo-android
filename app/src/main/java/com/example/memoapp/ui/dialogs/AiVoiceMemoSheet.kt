@@ -104,15 +104,20 @@ fun AiVoiceMemoSheet(
     var isTranscribing by remember { mutableStateOf(false) }
     var isGenerating by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var previewDraft by remember { mutableStateOf<AiMemoDraft?>(null) }
+    var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFailedOrganizeText by rememberSaveable { mutableStateOf<String?>(null) }
+    var previewDraft by rememberSaveable(stateSaver = AiUiSavers.NullableAiMemoDraftSaver) {
+        mutableStateOf(null)
+    }
 
     fun triggerOrganize(sourceText: String) {
         if (sourceText.isBlank()) {
             errorMessage = "请先输入或录制需要整理的口述内容"
+            lastFailedOrganizeText = null
             return
         }
         errorMessage = null
+        lastFailedOrganizeText = null
         activeJob?.cancel()
         isGenerating = true
         activeJob = onGenerateDraft(
@@ -120,11 +125,13 @@ fun AiVoiceMemoSheet(
             { draft ->
                 activeJob = null
                 isGenerating = false
+                lastFailedOrganizeText = null
                 previewDraft = draft
             },
             { err ->
                 activeJob = null
                 isGenerating = false
+                lastFailedOrganizeText = sourceText
                 errorMessage = err.message ?: "DeepSeek 整理失败，请稍后重试"
             },
         )
@@ -350,6 +357,7 @@ fun AiVoiceMemoSheet(
                                                         { err ->
                                                             activeJob = null
                                                             isTranscribing = false
+                                                            lastFailedOrganizeText = null
                                                             errorMessage = err.message ?: "语音转文字失败"
                                                         },
                                                     )
@@ -481,10 +489,18 @@ fun AiVoiceMemoSheet(
                 )
 
                 errorMessage?.let { msg ->
-                    Text(
-                        text = msg,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                    val retrySource = lastFailedOrganizeText?.takeIf { it.isNotBlank() }
+                    AiErrorRetryCard(
+                        message = msg,
+                        onRetry = if (retrySource != null && !isGenerating && !isTranscribing && !isRecording) {
+                            { triggerOrganize(retrySource) }
+                        } else {
+                            null
+                        },
+                        onDismiss = {
+                            errorMessage = null
+                            lastFailedOrganizeText = null
+                        },
                     )
                 }
 

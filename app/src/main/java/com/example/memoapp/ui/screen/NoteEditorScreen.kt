@@ -5,125 +5,72 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Redo
-import androidx.compose.material.icons.automirrored.outlined.Undo
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.memoapp.ai.AiSpeechSpeaker
 import com.example.memoapp.data.MarkdownInsertHelper
 import com.example.memoapp.data.MarkdownParser
-import com.example.memoapp.data.MarkdownSnippet
 import com.example.memoapp.data.NoteMarkdownFormatter
-import com.example.memoapp.data.NoteStatsCalculator
 import com.example.memoapp.ui.MemoViewModel
 import com.example.memoapp.ui.NoteEditHistory
 import com.example.memoapp.ui.components.ImageSection
-import com.example.memoapp.ui.components.MarkdownNoteBody
-import com.example.memoapp.ui.components.MemoCardShape
 import com.example.memoapp.ui.components.MemoDialogShape
+import com.example.memoapp.ui.components.NoteReadingOutlineSheet
+import com.example.memoapp.ui.components.NoteShareCardRenderer
 import com.example.memoapp.ui.components.ReminderSummary
 import com.example.memoapp.ui.components.TagSection
-import com.example.memoapp.ui.components.TodoRow
-import com.example.memoapp.ui.components.formatShortTime
+import com.example.memoapp.ui.components.rememberShareCardPalette
 import com.example.memoapp.ui.dialogs.AiSettingsDialog
 import com.example.memoapp.ui.dialogs.AiWorkspaceSheet
 import com.example.memoapp.ui.dialogs.NoteAiAssistantSheet
 import com.example.memoapp.ui.dialogs.ReminderDialog
 import com.example.memoapp.ui.dialogs.TagManagerDialog
 import com.example.memoapp.ui.theme.LocalHasAppBackground
+import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NoteEditorScreen(
     viewModel: MemoViewModel,
@@ -140,12 +87,17 @@ fun NoteEditorScreen(
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+
     val noteWithTodos by viewModel.observeNote(noteId).collectAsState(initial = null)
     val allTags by viewModel.tags.collectAsState()
     val allNotesForAi by viewModel.allNotesForAi.collectAsState()
     val workspaceChatMessages by viewModel.workspaceChatMessages.collectAsState()
     val aiSettings by viewModel.aiSettings.collectAsState()
     val hasAppBackground = LocalHasAppBackground.current
+    val shareCardPalette = rememberShareCardPalette()
+
     val note = noteWithTodos?.note
     val isTrashed = note?.isTrashed == true
     var isEditing by rememberSaveable(noteId) { mutableStateOf(isNewNote) }
@@ -153,17 +105,29 @@ fun NoteEditorScreen(
     var title by rememberSaveable(noteId) { mutableStateOf("") }
     var body by rememberSaveable(noteId) { mutableStateOf("") }
     var loadedNoteId by rememberSaveable(noteId) { mutableLongStateOf(0L) }
+    var lastObservedDbTitle by rememberSaveable(noteId) { mutableStateOf("") }
+    var lastObservedDbBody by rememberSaveable(noteId) { mutableStateOf("") }
+    var hasDraftMutations by rememberSaveable(noteId) { mutableStateOf(false) }
+    var isExiting by remember(noteId) { mutableStateOf(false) }
+    val inFlightLocalSignatures = remember(noteId) { ArrayDeque<NoteContentSignature>() }
     val editHistory = remember(noteId) {
         NoteEditHistory().apply { reset(title, body) }
     }
     var historyTick by remember(noteId) { mutableIntStateOf(0) }
+
     var showPermanentDeleteDialog by remember { mutableStateOf(false) }
     var showReminderDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
-    var showMoreMenu by remember { mutableStateOf(false) }
     var showNoteAiSheet by remember { mutableStateOf(false) }
     var showNoteCommandSheet by remember { mutableStateOf(false) }
+    var pendingEditorDraftSaveError by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
     var showAiSettingsDialog by remember { mutableStateOf(false) }
+    var showReadingOutlineSheet by remember { mutableStateOf(false) }
+    var isSharingCard by remember { mutableStateOf(false) }
+
+    val listState = rememberLazyListState()
+    val headingYInBody = remember(noteId) { mutableStateMapOf<Int, Float>() }
+    var bodyTopInCanvasPx by remember(noteId) { mutableFloatStateOf(0f) }
 
     val speaker = remember(context) { AiSpeechSpeaker(context) }
     val isSpeakingNote by speaker.isSpeaking.collectAsState()
@@ -187,6 +151,35 @@ fun NoteEditorScreen(
         }
     }
 
+    fun enqueueLocalSignature(nextTitle: String, nextBody: String) {
+        val signature = NoteContentSignature.of(nextTitle, nextBody)
+        if (inFlightLocalSignatures.lastOrNull() != signature) {
+            if (inFlightLocalSignatures.size >= MAX_IN_FLIGHT_LOCAL_SIGNATURES) {
+                inFlightLocalSignatures.removeFirst()
+            }
+            inFlightLocalSignatures.addLast(signature)
+        }
+    }
+
+    fun applyLocalContentMutation(
+        nextTitle: String,
+        nextBody: String,
+        recordInHistory: Boolean = true,
+        flushImmediately: Boolean = false,
+    ) {
+        title = nextTitle
+        body = nextBody
+        if (recordInHistory) {
+            editHistory.record(nextTitle, nextBody)
+        }
+        historyTick++
+        enqueueLocalSignature(nextTitle, nextBody)
+        viewModel.scheduleNoteContentSave(noteId, nextTitle, nextBody)
+        if (flushImmediately) {
+            viewModel.flushPendingNoteSave(noteId)
+        }
+    }
+
     fun exitEditMode() {
         viewModel.flushPendingNoteSave(noteId)
         focusManager.clearFocus()
@@ -196,6 +189,7 @@ fun NoteEditorScreen(
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
+            hasDraftMutations = true
             viewModel.importAndAddImage(
                 noteId = noteId,
                 sourceUri = uri.toString(),
@@ -204,23 +198,43 @@ fun NoteEditorScreen(
         }
     }
 
-    LaunchedEffect(note?.id) {
-        if (note != null && loadedNoteId != note.id) {
-            title = note.title
-            body = note.body
-            loadedNoteId = note.id
-            editHistory.reset(note.title, note.body)
+    LaunchedEffect(note?.id, note?.title, note?.body) {
+        val currentNote = note ?: return@LaunchedEffect
+        if (loadedNoteId != currentNote.id) {
+            title = currentNote.title
+            body = currentNote.body
+            loadedNoteId = currentNote.id
+            lastObservedDbTitle = currentNote.title
+            lastObservedDbBody = currentNote.body
+            inFlightLocalSignatures.clear()
+            editHistory.reset(currentNote.title, currentNote.body)
             historyTick++
+            return@LaunchedEffect
         }
-    }
+        val dbChanged = currentNote.title != lastObservedDbTitle || currentNote.body != lastObservedDbBody
+        if (!dbChanged) return@LaunchedEffect
 
-    LaunchedEffect(note?.id, note?.updatedAt, effectiveEditing) {
-        if (note != null && loadedNoteId == note.id && !effectiveEditing && (title != note.title || body != note.body)) {
-            title = note.title
-            body = note.body
-            editHistory.reset(note.title, note.body)
-            historyTick++
+        lastObservedDbTitle = currentNote.title
+        lastObservedDbBody = currentNote.body
+
+        if (currentNote.title == title && currentNote.body == body) {
+            inFlightLocalSignatures.clear()
+            return@LaunchedEffect
         }
+
+        val dbSignature = NoteContentSignature.of(currentNote.title, currentNote.body)
+        val matchedIndex = inFlightLocalSignatures.indexOf(dbSignature)
+        if (matchedIndex >= 0) {
+            repeat(matchedIndex + 1) { inFlightLocalSignatures.removeFirst() }
+            return@LaunchedEffect
+        }
+
+        // 仅在确认是外部（如全局 AI 工作台改动/撤销或外部写库）变更时同步，不覆盖本地未回显的编辑
+        inFlightLocalSignatures.clear()
+        title = currentNote.title
+        body = currentNote.body
+        editHistory.record(currentNote.title, currentNote.body)
+        historyTick++
     }
 
     // 应用切入后台（ON_STOP）或离开编辑页时确保将防抖队列中未落盘文本立即写入数据库
@@ -238,11 +252,69 @@ fun NoteEditorScreen(
     }
 
     fun navigateBack() {
+        if (isExiting) return
+        isExiting = true
         viewModel.finishEditingNote(
             noteId = noteId,
-            cleanupBlankDraft = isNewNote,
+            cleanupBlankDraft = isNewNote && !hasDraftMutations,
             onFinished = onBack,
         )
+    }
+
+    fun switchToNote(targetId: Long) {
+        if (targetId == noteId || isExiting) return
+        isExiting = true
+        viewModel.finishEditingNote(
+            noteId = noteId,
+            cleanupBlankDraft = isNewNote && !hasDraftMutations,
+            onFinished = { onOpenNote(targetId) },
+        )
+    }
+
+    fun handleShareMarkdown() {
+        val currentNote = note ?: return
+        val markdown = NoteMarkdownFormatter.format(
+            title = title,
+            body = body,
+            tags = noteWithTodos?.tags.orEmpty(),
+            todos = noteWithTodos?.todos.orEmpty(),
+            reminderAt = currentNote.reminderAt,
+            reminderDone = currentNote.reminderDone,
+        )
+        shareNoteMarkdown(context, title.ifBlank { "无标题备忘录" }, markdown)
+    }
+
+    fun handleShareLongCard() {
+        val currentNote = note ?: return
+        if (isSharingCard) return
+        isSharingCard = true
+        coroutineScope.launch {
+            try {
+                val uri = NoteShareCardRenderer.renderAndShareCard(
+                    context = context,
+                    noteId = currentNote.id,
+                    title = title,
+                    body = body,
+                    updatedAt = currentNote.updatedAt,
+                    tags = noteWithTodos?.tags.orEmpty(),
+                    todos = noteWithTodos?.todos.orEmpty(),
+                    palette = shareCardPalette,
+                )
+                val launched = NoteShareCardRenderer.launchShareImageIntent(
+                    context = context,
+                    imageUri = uri,
+                    subject = title.ifBlank { "无标题备忘录" },
+                    showToastOnFailure = false,
+                )
+                if (!launched) {
+                    onShowMessage("未找到可分享图片的应用", null, null)
+                }
+            } catch (_: Exception) {
+                onShowMessage("生成手帐长图失败，请重试", null, null)
+            } finally {
+                isSharingCard = false
+            }
+        }
     }
 
     // 拦截系统返回手势/返回键，使其返回列表而不是直接退出应用
@@ -264,9 +336,12 @@ fun NoteEditorScreen(
                 TextButton(
                     onClick = {
                         showPermanentDeleteDialog = false
-                        viewModel.deleteNote(noteId) {
-                            onShowMessage("已永久删除", null, null)
-                            onBack()
+                        if (!isExiting) {
+                            isExiting = true
+                            viewModel.deleteNote(noteId) {
+                                onShowMessage("已永久删除", null, null)
+                                onBack()
+                            }
                         }
                     },
                 ) {
@@ -288,6 +363,7 @@ fun NoteEditorScreen(
             onDismiss = { showReminderDialog = false },
             onConfirm = { reminderTime, repeatRule ->
                 showReminderDialog = false
+                hasDraftMutations = true
                 viewModel.setReminder(noteId, reminderTime, repeatRule)
                 onShowMessage("已设置提醒（${repeatRule.label}）", null, null)
             },
@@ -306,6 +382,7 @@ fun NoteEditorScreen(
             onDismiss = { showTagDialog = false },
             onApply = {
                 showTagDialog = false
+                if (it.isNotEmpty()) hasDraftMutations = true
                 viewModel.replaceTagsForNote(noteId, it)
             },
             onCreateTag = viewModel::createTag,
@@ -316,19 +393,11 @@ fun NoteEditorScreen(
 
     if (showNoteAiSheet && note != null && !isTrashed) {
         fun commitAiTitle(nextTitle: String) {
-            title = nextTitle
-            editHistory.record(nextTitle, body)
-            historyTick++
-            viewModel.scheduleNoteContentSave(noteId, nextTitle, body)
-            viewModel.flushPendingNoteSave(noteId)
+            applyLocalContentMutation(nextTitle, body, flushImmediately = true)
         }
 
         fun commitAiBody(nextBody: String) {
-            body = nextBody
-            editHistory.record(title, nextBody)
-            historyTick++
-            viewModel.scheduleNoteContentSave(noteId, title, nextBody)
-            viewModel.flushPendingNoteSave(noteId)
+            applyLocalContentMutation(title, nextBody, flushImmediately = true)
         }
 
         NoteAiAssistantSheet(
@@ -377,6 +446,7 @@ fun NoteEditorScreen(
                 onShowMessage("已复制 AI 结果", null, null)
             },
             onAddTodos = { todosToAdd ->
+                if (todosToAdd.isNotEmpty()) hasDraftMutations = true
                 viewModel.appendTodosToNote(noteId, todosToAdd) { added ->
                     onShowMessage(
                         if (added > 0) "已添加 $added 条待办" else "待办已存在，未重复添加",
@@ -386,6 +456,7 @@ fun NoteEditorScreen(
                 }
             },
             onAddTags = { tagsToAdd ->
+                if (tagsToAdd.isNotEmpty()) hasDraftMutations = true
                 viewModel.addTagNamesToNote(noteId, tagsToAdd) { added ->
                     onShowMessage(
                         if (added > 0) "已应用 $added 个标签" else "标签已在当前笔记中",
@@ -395,13 +466,17 @@ fun NoteEditorScreen(
                 }
             },
             onSetReminder = { reminderAt ->
+                hasDraftMutations = true
                 onRequestNotificationPermission()
                 viewModel.setReminder(noteId, reminderAt)
                 onShowMessage("已设置 AI 识别的提醒", null, null)
             },
             onOpenFullCommandSheet = {
                 showNoteAiSheet = false
-                showNoteCommandSheet = true
+                viewModel.flushPendingNoteSave(noteId) {
+                    inFlightLocalSignatures.clear()
+                    showNoteCommandSheet = true
+                }
             },
             onDismiss = { showNoteAiSheet = false },
         )
@@ -423,22 +498,58 @@ fun NoteEditorScreen(
             },
             onGenerateDailyBrief = viewModel::generateDailyBriefAi,
             onSaveDraft = { draft ->
-                showNoteCommandSheet = false
-                viewModel.saveAiMemoDraft(draft) { createdId ->
-                    onShowMessage("已保存 AI 生成的备忘录", null, null)
-                    onOpenNote(createdId)
+                if (draft.reminderAt != null) {
+                    onRequestNotificationPermission()
                 }
+                fun retryReminderOnly(createdId: Long) {
+                    viewModel.retryDraftPostCommitSideEffects(
+                        noteId = createdId,
+                        retryReminder = true,
+                    ) { retryRes ->
+                        if (retryRes.isFullySucceeded) {
+                            onShowMessage("已重新设置提醒", null, null)
+                        } else {
+                            onShowMessage(retryRes.formatPartialSuccessMessage(), "重试提醒") {
+                                retryReminderOnly(createdId)
+                            }
+                        }
+                    }
+                }
+                fun saveEditorWorkspaceDraft() {
+                    viewModel.saveAiMemoDraft(
+                        draft = draft,
+                        onCreated = { createdId ->
+                            showNoteCommandSheet = false
+                            onShowMessage("已保存 AI 生成的备忘录", null, null)
+                            switchToNote(createdId)
+                        },
+                        onPartialSuccess = { partial ->
+                            showNoteCommandSheet = false
+                            onShowMessage(partial.formatPartialSuccessMessage(), "重试提醒") {
+                                retryReminderOnly(partial.noteId)
+                            }
+                            switchToNote(partial.noteId)
+                        },
+                        onError = { err ->
+                            val msg = err.message?.takeIf { it.isNotBlank() }?.let { "保存未完成：$it\n草稿已保留，可直接重试。" }
+                                ?: "保存未完成，草稿已保留，可直接重试。"
+                            pendingEditorDraftSaveError = msg to { saveEditorWorkspaceDraft() }
+                        },
+                    )
+                }
+                saveEditorWorkspaceDraft()
             },
             onOpenNote = { targetId ->
                 showNoteCommandSheet = false
                 if (targetId != noteId) {
-                    onOpenNote(targetId)
+                    switchToNote(targetId)
                 }
             },
             onDismiss = { showNoteCommandSheet = false },
             chatMessages = workspaceChatMessages,
             onClearHistory = viewModel::clearWorkspaceChatHistory,
             onExecuteActions = { msgId, actions, onDone, onErr ->
+                inFlightLocalSignatures.clear()
                 viewModel.executeWorkspaceAiActions(
                     messageId = msgId,
                     actions = actions,
@@ -450,6 +561,7 @@ fun NoteEditorScreen(
                 )
             },
             onUndoActions = { msgId, onDone, onErr ->
+                inFlightLocalSignatures.clear()
                 viewModel.undoWorkspaceAiActions(
                     messageId = msgId,
                     onCompleted = { reverted ->
@@ -470,316 +582,260 @@ fun NoteEditorScreen(
         )
     }
 
+    pendingEditorDraftSaveError?.let { (errorText, retryAction) ->
+        AlertDialog(
+            onDismissRequest = { pendingEditorDraftSaveError = null },
+            shape = MemoDialogShape,
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("保存未完成") },
+            text = {
+                Text(
+                    text = errorText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingEditorDraftSaveError = null
+                        retryAction()
+                    },
+                ) {
+                    Text("重试保存")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingEditorDraftSaveError = null }) {
+                    Text("返回检查", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+        )
+    }
+
     if (showAiSettingsDialog) {
         AiSettingsDialog(
             initialSettings = aiSettings,
             onDismiss = { showAiSettingsDialog = false },
-            onSave = { updated ->
-                viewModel.updateAiSettings(updated)
+            onSave = {
                 showAiSettingsDialog = false
                 onShowMessage("已保存 AI 设置", null, null)
             },
+            onSaveWithResult = { updated -> viewModel.updateAiSettings(updated) },
+            onRetryReload = { viewModel.reloadAiSettings() },
             onTestConnection = { candidate, onSuccess, onError ->
                 viewModel.testDeepSeekConnection(candidate, onSuccess, onError)
             },
         )
     }
 
+    val sortedImages = remember(noteWithTodos?.images) {
+        noteWithTodos?.images.orEmpty().sortedBy { it.position }
+    }
+    val sortedTodos = remember(noteWithTodos?.todos) {
+        noteWithTodos?.todos.orEmpty().sortedWith(compareBy({ it.position }, { it.id }))
+    }
+    val completedTodoCount = remember(sortedTodos) { sortedTodos.count { it.isDone } }
+    val readingStats = remember(title, body) {
+        MarkdownParser.computeReadingStats(body, title)
+    }
+    val outlineHeadings = remember(body) {
+        MarkdownParser.extractMarkdownHeadings(body)
+    }
+    val lazyItemKeys = remember(
+        isTrashed,
+        effectiveEditing,
+        sortedTodos.isNotEmpty(),
+        noteWithTodos?.tags.orEmpty().isNotEmpty(),
+        note?.reminderAt,
+        sortedImages.isNotEmpty(),
+    ) {
+        buildList {
+            if (isTrashed) add("trashed_banner")
+            add("reading_metrics_strip")
+            add(BODY_MARKDOWN_ITEM_KEY)
+            if (effectiveEditing || sortedTodos.isNotEmpty()) add("todo_section_card")
+            if (effectiveEditing || noteWithTodos?.tags.orEmpty().isNotEmpty()) add("tag_section")
+            if (effectiveEditing || note?.reminderAt != null) add("reminder_section")
+            if (effectiveEditing || sortedImages.isNotEmpty()) add("image_section")
+        }
+    }
+
+    LaunchedEffect(outlineHeadings) {
+        headingYInBody.keys
+            .filter { it >= outlineHeadings.size }
+            .forEach { headingYInBody.remove(it) }
+    }
+
+    if (showReadingOutlineSheet && !effectiveEditing && outlineHeadings.size >= 2) {
+        NoteReadingOutlineSheet(
+            headings = outlineHeadings,
+            onSelectHeading = { headingIndex, _ ->
+                coroutineScope.launch {
+                    var canvasInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                        it.key == BODY_MARKDOWN_ITEM_KEY
+                    }
+                    if (canvasInfo == null) {
+                        val targetIndex = lazyItemKeys.indexOf(BODY_MARKDOWN_ITEM_KEY)
+                        if (targetIndex >= 0) {
+                            listState.animateScrollToItem(targetIndex)
+                            withFrameNanos { }
+                            canvasInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                it.key == BODY_MARKDOWN_ITEM_KEY
+                            }
+                        }
+                    }
+                    val headingY = headingYInBody[headingIndex]
+                    if (canvasInfo != null && headingY != null) {
+                        val surfaceTopPaddingPx = with(density) { if (hasAppBackground) 18.dp.toPx() else 0f }
+                        val topTargetPaddingPx = with(density) { 12.dp.toPx() }
+                        val delta = canvasInfo.offset + surfaceTopPaddingPx + bodyTopInCanvasPx + headingY - topTargetPaddingPx
+                        listState.animateScrollBy(delta)
+                    }
+                }
+            },
+            onDismiss = { showReadingOutlineSheet = false },
+        )
+    }
+
+    val canUndo = remember(historyTick) { editHistory.canUndo }
+    val canRedo = remember(historyTick) { editHistory.canRedo }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {},
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent,
-                ),
-                navigationIcon = {
-                    IconButton(onClick = ::navigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            NoteEditorTopBar(
+                isTrashed = isTrashed,
+                effectiveEditing = effectiveEditing,
+                hasNote = note != null,
+                isPinned = note?.isPinned == true,
+                isArchived = note?.isArchived == true,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                isSpeakingNote = isSpeakingNote,
+                isSharingCard = isSharingCard,
+                onNavigateBack = ::navigateBack,
+                onUndo = {
+                    editHistory.undo()?.let { snapshot ->
+                        applyLocalContentMutation(
+                            nextTitle = snapshot.title,
+                            nextBody = snapshot.body,
+                            recordInHistory = false,
+                        )
                     }
                 },
-                actions = {
-                    if (!isTrashed) {
-                        if (effectiveEditing) {
-                            val canUndo = remember(historyTick) { editHistory.canUndo }
-                            val canRedo = remember(historyTick) { editHistory.canRedo }
-                            IconButton(
-                                enabled = canUndo,
-                                onClick = {
-                                    editHistory.undo()?.let { snapshot ->
-                                        title = snapshot.title
-                                        body = snapshot.body
-                                        historyTick++
-                                        viewModel.scheduleNoteContentSave(noteId, snapshot.title, snapshot.body)
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = "撤销")
+                onRedo = {
+                    editHistory.redo()?.let { snapshot ->
+                        applyLocalContentMutation(
+                            nextTitle = snapshot.title,
+                            nextBody = snapshot.body,
+                            recordInHistory = false,
+                        )
+                    }
+                },
+                onOpenAiAssistant = { showNoteAiSheet = true },
+                onEnterEditMode = { isEditing = true },
+                onExitEditMode = ::exitEditMode,
+                onToggleSpeak = {
+                    if (isSpeakingNote) {
+                        speaker.stop()
+                    } else {
+                        val fullSpeechText = buildString {
+                            if (title.isNotBlank()) appendLine(title.trim())
+                            if (body.isNotBlank()) appendLine(body.trim())
+                            val todosList = noteWithTodos?.todos.orEmpty()
+                            if (todosList.isNotEmpty()) {
+                                appendLine("待办事项：")
+                                todosList.forEach { t ->
+                                    appendLine("${if (t.isDone) "已完成" else "未完成"}：${t.text}")
+                                }
                             }
-                            IconButton(
-                                enabled = canRedo,
-                                onClick = {
-                                    editHistory.redo()?.let { snapshot ->
-                                        title = snapshot.title
-                                        body = snapshot.body
-                                        historyTick++
-                                        viewModel.scheduleNoteContentSave(noteId, snapshot.title, snapshot.body)
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = "重做")
-                            }
-                            IconButton(
-                                onClick = { showNoteAiSheet = true },
-                                modifier = Modifier.testTag("editor_ai_button"),
-                            ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = "AI 笔记助手")
-                            }
-                            FilledTonalButton(
-                                onClick = ::exitEditMode,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .testTag("editor_done_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.size(4.dp))
-                                Text("完成")
-                            }
-                        } else {
-                            FilledTonalButton(
-                                onClick = { isEditing = true },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("editor_edit_button"),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.size(4.dp))
-                                Text("编辑")
-                            }
-                            IconButton(
-                                onClick = {
-                                    if (isSpeakingNote) {
-                                        speaker.stop()
-                                    } else {
-                                        val fullSpeechText = buildString {
-                                            if (title.isNotBlank()) appendLine(title.trim())
-                                            if (body.isNotBlank()) appendLine(body.trim())
-                                            val todosList = noteWithTodos?.todos.orEmpty()
-                                            if (todosList.isNotEmpty()) {
-                                                appendLine("待办事项：")
-                                                todosList.forEach { t ->
-                                                    appendLine("${if (t.isDone) "已完成" else "未完成"}：${t.text}")
-                                                }
-                                            }
-                                        }
-                                        speaker.speak(
-                                            rawMarkdown = fullSpeechText,
-                                            utteranceId = "note_$noteId",
-                                            speechRate = aiSettings.ttsSpeechRate,
-                                        )
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    imageVector = if (isSpeakingNote) {
-                                        Icons.Outlined.StopCircle
-                                    } else {
-                                        Icons.AutoMirrored.Outlined.VolumeUp
-                                    },
-                                    contentDescription = if (isSpeakingNote) "停止朗读" else "朗读备忘录",
-                                    tint = if (isSpeakingNote) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                            }
-                            IconButton(
-                                onClick = { showNoteAiSheet = true },
-                                modifier = Modifier.testTag("editor_ai_button"),
-                            ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = "AI 笔记助手")
-                            }
-                            IconButton(
-                                onClick = {
-                                    note?.let { currentNote ->
-                                        val markdown = NoteMarkdownFormatter.format(
-                                            title = title,
-                                            body = body,
-                                            tags = noteWithTodos?.tags.orEmpty(),
-                                            todos = noteWithTodos?.todos.orEmpty(),
-                                            reminderAt = currentNote.reminderAt,
-                                            reminderDone = currentNote.reminderDone,
-                                        )
-                                        shareNoteMarkdown(context, title.ifBlank { "无标题备忘录" }, markdown)
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Outlined.Share, contentDescription = "分享 Markdown")
-                            }
-                            IconButton(
-                                onClick = {
-                                    onRequestNotificationPermission()
-                                    showReminderDialog = true
-                                },
-                            ) {
-                                Icon(Icons.Outlined.NotificationsNone, contentDescription = "设置提醒")
+                        }
+                        speaker.speak(
+                            rawMarkdown = fullSpeechText,
+                            utteranceId = "note_$noteId",
+                            speechRate = aiSettings.ttsSpeechRate,
+                        )
+                    }
+                },
+                onShareMarkdown = ::handleShareMarkdown,
+                onShareLongCard = ::handleShareLongCard,
+                onOpenReminder = {
+                    onRequestNotificationPermission()
+                    showReminderDialog = true
+                },
+                onRestoreNote = {
+                    viewModel.restoreNote(noteId) {
+                        onShowMessage("已恢复备忘录", null, null)
+                    }
+                },
+                onRequestPermanentDelete = { showPermanentDeleteDialog = true },
+                onTogglePinned = {
+                    note?.let { currentNote ->
+                        val nextPinned = !currentNote.isPinned
+                        viewModel.setPinned(currentNote.id, nextPinned)
+                        onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
+                    }
+                },
+                onCopyMarkdown = {
+                    note?.let { currentNote ->
+                        val markdown = NoteMarkdownFormatter.format(
+                            title = title,
+                            body = body,
+                            tags = noteWithTodos?.tags.orEmpty(),
+                            todos = noteWithTodos?.todos.orEmpty(),
+                            reminderAt = currentNote.reminderAt,
+                            reminderDone = currentNote.reminderDone,
+                        )
+                        clipboardManager.setText(AnnotatedString(markdown))
+                        onShowMessage("已复制 Markdown", null, null)
+                    }
+                },
+                onDuplicateNote = {
+                    note?.let { currentNote ->
+                        if (!isExiting) {
+                            viewModel.flushPendingNoteSave(noteId) {
+                                viewModel.duplicateNote(currentNote.id) { duplicatedId ->
+                                    onShowMessage("已创建副本", null, null)
+                                    onOpenNote(duplicatedId)
+                                }
                             }
                         }
                     }
-                    Box {
-                        IconButton(onClick = { showMoreMenu = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "更多操作")
+                },
+                onToggleArchived = {
+                    note?.let { currentNote ->
+                        val nextArchived = !currentNote.isArchived
+                        if (nextArchived) {
+                            if (isExiting) return@let
+                            isExiting = true
+                            viewModel.flushPendingNoteSave(noteId) {
+                                viewModel.setArchived(
+                                    noteId = currentNote.id,
+                                    archived = true,
+                                    onArchived = {
+                                        onShowMessage("已移入归档", "撤销") {
+                                            viewModel.setArchived(currentNote.id, archived = false)
+                                        }
+                                        onBack()
+                                    },
+                                )
+                            }
+                        } else {
+                            viewModel.flushPendingNoteSave(noteId) {
+                                viewModel.setArchived(noteId = currentNote.id, archived = false)
+                                onShowMessage("已取消归档", null, null)
+                            }
                         }
-                        DropdownMenu(
-                            expanded = showMoreMenu,
-                            onDismissRequest = { showMoreMenu = false },
-                            containerColor = MaterialTheme.colorScheme.surface,
-                        ) {
-                            if (isTrashed) {
-                                DropdownMenuItem(
-                                    text = { Text("恢复备忘录") },
-                                    leadingIcon = {
-                                        Icon(Icons.Outlined.Restore, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        viewModel.restoreNote(noteId) {
-                                            onShowMessage("已恢复备忘录", null, null)
-                                        }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("永久删除", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Outlined.DeleteForever,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showPermanentDeleteDialog = true
-                                    },
-                                )
-                            } else {
-                                DropdownMenuItem(
-                                    text = { Text(if (note?.isPinned == true) "取消置顶" else "置顶备忘录") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (note?.isPinned == true) {
-                                                Icons.Filled.PushPin
-                                            } else {
-                                                Icons.Outlined.PushPin
-                                            },
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        note?.let { currentNote ->
-                                            val nextPinned = !currentNote.isPinned
-                                            viewModel.setPinned(currentNote.id, nextPinned)
-                                            onShowMessage(if (nextPinned) "已置顶" else "已取消置顶", null, null)
-                                        }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("复制为 Markdown") },
-                                    leadingIcon = {
-                                        Icon(Icons.Outlined.ContentPaste, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        note?.let { currentNote ->
-                                            val markdown = NoteMarkdownFormatter.format(
-                                                title = title,
-                                                body = body,
-                                                tags = noteWithTodos?.tags.orEmpty(),
-                                                todos = noteWithTodos?.todos.orEmpty(),
-                                                reminderAt = currentNote.reminderAt,
-                                                reminderDone = currentNote.reminderDone,
-                                            )
-                                            clipboardManager.setText(AnnotatedString(markdown))
-                                            onShowMessage("已复制 Markdown", null, null)
-                                        }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("复制一份") },
-                                    leadingIcon = {
-                                        Icon(Icons.Outlined.ContentCopy, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        note?.let { currentNote ->
-                                            viewModel.duplicateNote(currentNote.id) { duplicatedId ->
-                                                onShowMessage("已创建副本", null, null)
-                                                onOpenNote(duplicatedId)
-                                            }
-                                        }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (note?.isArchived == true) "取消归档" else "移入归档") },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (note?.isArchived == true) {
-                                                Icons.Outlined.Unarchive
-                                            } else {
-                                                Icons.Outlined.Archive
-                                            },
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        note?.let { currentNote ->
-                                            val nextArchived = !currentNote.isArchived
-                                            viewModel.setArchived(
-                                                noteId = currentNote.id,
-                                                archived = nextArchived,
-                                                onArchived = {
-                                                    onShowMessage("已移入归档", "撤销") {
-                                                        viewModel.setArchived(currentNote.id, archived = false)
-                                                    }
-                                                    onBack()
-                                                },
-                                            )
-                                            if (!nextArchived) {
-                                                onShowMessage("已取消归档", null, null)
-                                            }
-                                        }
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("移入最近删除", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Outlined.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                        )
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        viewModel.moveNoteToTrash(noteId) {
-                                            onShowMessage("已移入最近删除", "撤销") {
-                                                viewModel.restoreNote(noteId)
-                                            }
-                                            onBack()
-                                        }
-                                    },
-                                )
+                    }
+                },
+                onMoveToTrash = {
+                    if (!isExiting) {
+                        isExiting = true
+                        viewModel.flushPendingNoteSave(noteId) {
+                            viewModel.moveNoteToTrash(noteId) {
+                                onShowMessage("已移入最近删除", "撤销") {
+                                    viewModel.restoreNote(noteId)
+                                }
+                                onBack()
                             }
                         }
                     }
@@ -788,72 +844,18 @@ fun NoteEditorScreen(
         },
         bottomBar = {
             if (note != null && effectiveEditing) {
-                Surface(
-                    color = if (hasAppBackground) {
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
-                    } else {
-                        MaterialTheme.colorScheme.surface
+                NoteEditorWritingBar(
+                    onOpenAiAssistant = { showNoteAiSheet = true },
+                    onInsertSnippet = { snippet ->
+                        val updatedBody = MarkdownInsertHelper.insert(body, snippet)
+                        applyLocalContentMutation(title, updatedBody)
                     },
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        WritingBarChip(
-                            label = "AI 助手",
-                            emphasized = true,
-                            icon = Icons.Outlined.AutoAwesome,
-                            onClick = { showNoteAiSheet = true },
-                        )
-                        MarkdownSnippet.entries.forEach { snippet ->
-                            WritingBarChip(
-                                label = snippet.label,
-                                onClick = {
-                                    val updatedBody = MarkdownInsertHelper.insert(body, snippet)
-                                    body = updatedBody
-                                    editHistory.record(title, updatedBody)
-                                    historyTick++
-                                    viewModel.scheduleNoteContentSave(noteId, title, updatedBody)
-                                },
-                            )
-                        }
-                        WritingBarChip(
-                            label = "待办",
-                            icon = Icons.Outlined.Add,
-                            onClick = { viewModel.addTodo(noteId) },
-                        )
-                        Surface(
-                            onClick = { imagePicker.launch("image/*") },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Image,
-                                    contentDescription = "插入图片",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Text(
-                                    text = "图片",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
+                    onAddTodo = {
+                        hasDraftMutations = true
+                        viewModel.addTodo(noteId)
+                    },
+                    onPickImage = { imagePicker.launch("image/*") },
+                )
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -873,418 +875,126 @@ fun NoteEditorScreen(
                 )
             }
         } else {
-            val sortedImages = remember(noteWithTodos?.images) {
-                noteWithTodos?.images.orEmpty().sortedBy { it.position }
-            }
-            val sortedTodos = remember(noteWithTodos?.todos) {
-                noteWithTodos?.todos.orEmpty().sortedWith(compareBy({ it.position }, { it.id }))
-            }
-            val completedTodoCount = remember(sortedTodos) { sortedTodos.count { it.isDone } }
-            val stats = remember(title, body, sortedTodos) {
-                NoteStatsCalculator.calculate(title, body, sortedTodos)
-            }
-
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                if (isTrashed) {
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MemoCardShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    text = "最近删除",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = {
-                                        viewModel.restoreNote(noteId) {
-                                            onShowMessage("已恢复备忘录", null, null)
-                                        }
-                                    },
-                                ) {
-                                    Text("恢复")
-                                }
-                                TextButton(onClick = { showPermanentDeleteDialog = true }) {
-                                    Text("彻底删除", color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 极简元信息条
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val metaSummary = buildString {
-                            append("字数 ${stats.charCount}")
-                            if (stats.estimatedReadMinutes > 0) {
-                                append(" · 约 ${stats.estimatedReadMinutes} 分钟")
-                            }
-                            append(" · 更新于 ${formatShortTime(note.updatedAt)}")
-                        }
-                        Text(
-                            text = metaSummary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (note.isPinned && !isTrashed) {
-                            StatusBadge(label = "置顶")
-                        }
-                        if (note.isArchived && !isTrashed) {
-                            StatusBadge(label = "归档")
-                        }
-                    }
-                }
-
-                // 无框沉浸式标题与正文纸面画布（浏览模式纯阅读可复制，编辑模式启用输入框）
-                item {
-                    val typography = MaterialTheme.typography
-                    val fontScale = typography.bodyLarge.fontSize.value / 16f
-                    val titleStyle = typography.headlineMedium.copy(
-                        fontSize = 26.sp * fontScale,
-                        lineHeight = 34.sp * fontScale,
-                        fontWeight = FontWeight.Medium,
-                    )
-                    val bodyStyle = typography.bodyLarge.copy(
-                        fontSize = 17.sp * fontScale,
-                        lineHeight = 29.sp * fontScale,
-                    )
-                    val dividerColor by animateColorAsState(
-                        targetValue = if (effectiveEditing) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                      else MaterialTheme.colorScheme.outlineVariant,
-                        label = "canvasDivider",
-                    )
-                    val canvasBody: @Composable () -> Unit = {
-                        if (effectiveEditing) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                if (title.isEmpty()) {
-                                    Text(
-                                        text = "无标题",
-                                        style = titleStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = title,
-                                    onValueChange = { nextTitle ->
-                                        title = nextTitle
-                                        editHistory.record(nextTitle, body)
-                                        historyTick++
-                                        viewModel.scheduleNoteContentSave(noteId, nextTitle, body)
-                                    },
-                                    readOnly = false,
-                                    singleLine = true,
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    textStyle = titleStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("editor_title_input"),
-                                )
-                            }
-
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = dividerColor,
+                lazyItemKeys.forEach { itemKey ->
+                    item(key = itemKey) {
+                        when (itemKey) {
+                            "trashed_banner" -> TrashedNoteBanner(
+                                onRestore = {
+                                    viewModel.restoreNote(noteId) {
+                                        onShowMessage("已恢复备忘录", null, null)
+                                    }
+                                },
+                                onPermanentDelete = { showPermanentDeleteDialog = true },
                             )
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 180.dp),
-                            ) {
-                                if (body.isEmpty()) {
-                                    Text(
-                                        text = "写下此刻的想法…",
-                                        style = bodyStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                                BasicTextField(
-                                    value = body,
-                                    onValueChange = { nextBody ->
-                                        body = nextBody
-                                        editHistory.record(title, nextBody)
-                                        historyTick++
-                                        viewModel.scheduleNoteContentSave(noteId, title, nextBody)
-                                    },
-                                    readOnly = false,
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    textStyle = bodyStyle.copy(color = MaterialTheme.colorScheme.onSurface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 180.dp)
-                                        .testTag("editor_body_input"),
-                                )
-                            }
-                        }
-                    } else {
-                        SelectionContainer {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                Text(
-                                    text = title.ifBlank { "无标题" },
-                                    style = titleStyle,
-                                    color = if (title.isBlank()) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("viewer_title_text"),
-                                )
+                            "reading_metrics_strip" -> NoteReadingMetricsSection(
+                                effectiveEditing = effectiveEditing,
+                                readingStats = readingStats,
+                                completedTodos = completedTodoCount + readingStats.completedTaskCount,
+                                totalTodos = sortedTodos.size + readingStats.taskCount,
+                                updatedAt = note.updatedAt,
+                                isPinned = note.isPinned,
+                                isArchived = note.isArchived,
+                                isTrashed = isTrashed,
+                                outlineHeadingCount = outlineHeadings.size,
+                                onOpenOutline = { showReadingOutlineSheet = true },
+                            )
 
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = dividerColor,
-                                )
-
-                                if (body.isNotBlank()) {
-                                    MarkdownNoteBody(
-                                        markdown = body,
-                                        onToggleTask = if (!isTrashed) {
-                                            { lineIndex ->
-                                                val toggled = MarkdownParser.toggleTaskLine(body, lineIndex)
-                                                if (toggled != body) {
-                                                    body = toggled
-                                                    editHistory.record(title, toggled)
-                                                    historyTick++
-                                                    viewModel.scheduleNoteContentSave(noteId, title, toggled)
-                                                    viewModel.flushPendingNoteSave(noteId)
-                                                }
-                                            }
-                                        } else {
-                                            null
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("viewer_body_text"),
-                                    )
-                                } else if (sortedTodos.isEmpty() && sortedImages.isEmpty()) {
-                                    Text(
-                                        text = if (isTrashed) "暂无内容" else "暂无内容，点击右上角「编辑」开始记录",
-                                        style = bodyStyle,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    }
-                    if (hasAppBackground) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MemoCardShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
-                        ) {
-                            Box(modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp)) {
-                                canvasBody()
-                            }
-                        }
-                    } else {
-                        canvasBody()
-                    }
-                }
-
-                // 待办清单区块（存在壁纸时使用柔和磨砂卡片包裹，保持对比度和视觉整体性）
-                if (effectiveEditing || sortedTodos.isNotEmpty()) {
-                    item(key = "todo_section_card") {
-                        val todoContent: @Composable () -> Unit = {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = if (sortedTodos.isEmpty()) {
-                                            "待办清单"
-                                        } else {
-                                            "待办清单 · $completedTodoCount/${sortedTodos.size}"
-                                        },
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (effectiveEditing) {
-                                        TextButton(
-                                            onClick = { viewModel.addTodo(noteId) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                            Spacer(Modifier.size(4.dp))
-                                            Text("添加")
-                                        }
+                            BODY_MARKDOWN_ITEM_KEY -> NoteCanvasSection(
+                                title = title,
+                                body = body,
+                                effectiveEditing = effectiveEditing,
+                                isTrashed = isTrashed,
+                                hasTodosOrImages = sortedTodos.isNotEmpty() || sortedImages.isNotEmpty(),
+                                onTitleChange = { nextTitle ->
+                                    applyLocalContentMutation(nextTitle, body)
+                                },
+                                onBodyChange = { nextBody ->
+                                    applyLocalContentMutation(title, nextBody)
+                                },
+                                onToggleTaskLine = { lineIndex ->
+                                    val toggled = MarkdownParser.toggleTaskLine(body, lineIndex)
+                                    if (toggled != body) {
+                                        applyLocalContentMutation(title, toggled, flushImmediately = true)
                                     }
-                                }
-                                if (sortedTodos.isNotEmpty()) {
-                                    LinearProgressIndicator(
-                                        progress = { completedTodoCount.toFloat() / sortedTodos.size },
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    )
-                                }
-                                if (effectiveEditing && sortedTodos.isNotEmpty()) {
-                                    val allCompleted = completedTodoCount == sortedTodos.size
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        TextButton(
-                                            modifier = Modifier.weight(1f),
-                                            onClick = {
-                                                viewModel.setAllTodosDone(noteId, !allCompleted) {
-                                                    onShowMessage(
-                                                        if (allCompleted) "已重置全部待办" else "已全部标记完成",
-                                                        null,
-                                                        null,
-                                                    )
-                                                }
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = if (allCompleted) "全部重置" else "全部完成",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        if (completedTodoCount > 0) {
-                                            TextButton(
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    viewModel.deleteCompletedTodos(noteId) { removed ->
-                                                        if (removed > 0) {
-                                                            onShowMessage("已清除 $removed 条已完成待办", null, null)
-                                                        }
-                                                    }
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    text = "清除已完成",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                sortedTodos.forEachIndexed { index, todo ->
-                                    androidx.compose.runtime.key(todo.id) {
-                                        TodoRow(
-                                            todo = todo,
-                                            readOnly = !effectiveEditing,
-                                            allowCheckboxToggle = !isTrashed,
-                                            onTextChange = { viewModel.updateTodo(todo, text = it) },
-                                            onCheckedChange = { viewModel.updateTodo(todo, isDone = it) },
-                                            onDelete = { viewModel.deleteTodo(todo) },
-                                            canMoveUp = index > 0,
-                                            canMoveDown = index < sortedTodos.lastIndex,
-                                            onMoveUp = { viewModel.moveTodo(noteId, todo.id, moveUp = true) },
-                                            onMoveDown = { viewModel.moveTodo(noteId, todo.id, moveUp = false) },
-                                            onAddNext = { viewModel.addTodo(noteId) },
+                                },
+                                onBodyTopInCanvasChanged = { bodyTopInCanvasPx = it },
+                                onHeadingPositioned = { headingIndex, yInBodyPx ->
+                                    headingYInBody[headingIndex] = yInBodyPx
+                                },
+                            )
+
+                            "todo_section_card" -> NoteTodoSection(
+                                sortedTodos = sortedTodos,
+                                completedTodoCount = completedTodoCount,
+                                effectiveEditing = effectiveEditing,
+                                isTrashed = isTrashed,
+                                onAddTodo = {
+                                    hasDraftMutations = true
+                                    viewModel.addTodo(noteId)
+                                },
+                                onToggleAllDone = { allCompleted ->
+                                    viewModel.setAllTodosDone(noteId, !allCompleted) {
+                                        onShowMessage(
+                                            if (allCompleted) "已重置全部待办" else "已全部标记完成",
+                                            null,
+                                            null,
                                         )
                                     }
-                                }
-                            }
-                        }
+                                },
+                                onClearCompleted = {
+                                    viewModel.deleteCompletedTodos(noteId) { removed ->
+                                        if (removed > 0) {
+                                            onShowMessage("已清除 $removed 条已完成待办", null, null)
+                                        }
+                                    }
+                                },
+                                onUpdateTodoText = { todo, text -> viewModel.updateTodo(todo, text = text) },
+                                onUpdateTodoDone = { todo, done -> viewModel.updateTodo(todo, isDone = done) },
+                                onDeleteTodo = { todo -> viewModel.deleteTodo(todo) },
+                                onMoveTodo = { todoId, moveUp -> viewModel.moveTodo(noteId, todoId, moveUp) },
+                            )
 
-                        if (hasAppBackground) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MemoCardShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
-                            ) {
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                                    todoContent()
-                                }
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                HorizontalDivider(
-                                    thickness = 0.5.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
+                            "tag_section" -> {
+                                Spacer(Modifier.height(4.dp))
+                                TagSection(
+                                    tags = noteWithTodos?.tags.orEmpty(),
+                                    readOnly = !effectiveEditing,
+                                    onManage = { showTagDialog = true },
                                 )
-                                todoContent()
                             }
-                        }
-                    }
-                }
 
-                if (effectiveEditing || noteWithTodos?.tags.orEmpty().isNotEmpty()) {
-                    item {
-                        Spacer(Modifier.height(4.dp))
-                        TagSection(
-                            tags = noteWithTodos?.tags.orEmpty(),
-                            readOnly = !effectiveEditing,
-                            onManage = { showTagDialog = true },
-                        )
-                    }
-                }
-                if (effectiveEditing || note.reminderAt != null) {
-                    item {
-                        ReminderSummary(
-                            reminderAt = note.reminderAt,
-                            reminderDone = note.reminderDone,
-                            readOnly = !effectiveEditing,
-                            repeatRule = note.repeatRule,
-                            onClick = {
-                                onRequestNotificationPermission()
-                                showReminderDialog = true
-                            },
-                        )
-                    }
-                }
-                if (effectiveEditing || sortedImages.isNotEmpty()) {
-                    item {
-                        ImageSection(
-                            images = sortedImages,
-                            readOnly = !effectiveEditing,
-                            onAddImage = { imagePicker.launch("image/*") },
-                            onDeleteImage = { viewModel.deleteImage(it) },
-                            onQuickAnalyze = if (!isTrashed) {
-                                { showNoteAiSheet = true }
-                            } else {
-                                null
-                            },
-                        )
+                            "reminder_section" -> ReminderSummary(
+                                reminderAt = note.reminderAt,
+                                reminderDone = note.reminderDone,
+                                readOnly = !effectiveEditing,
+                                repeatRule = note.repeatRule,
+                                onClick = {
+                                    onRequestNotificationPermission()
+                                    showReminderDialog = true
+                                },
+                            )
+
+                            "image_section" -> ImageSection(
+                                images = sortedImages,
+                                readOnly = !effectiveEditing,
+                                onAddImage = { imagePicker.launch("image/*") },
+                                onDeleteImage = { viewModel.deleteImage(it) },
+                                onQuickAnalyze = if (!isTrashed) {
+                                    { showNoteAiSheet = true }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1292,52 +1002,41 @@ fun NoteEditorScreen(
     }
 }
 
-@Composable
-private fun WritingBarChip(
-    label: String,
-    onClick: () -> Unit,
-    emphasized: Boolean = false,
-    icon: ImageVector? = null,
+private const val BODY_MARKDOWN_ITEM_KEY = "note_body_markdown"
+private const val MAX_IN_FLIGHT_LOCAL_SIGNATURES = 64
+
+private data class NoteContentSignature(
+    val titleLength: Int,
+    val titleHash: Long,
+    val bodyLength: Int,
+    val bodyHash: Long,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = if (emphasized) MaterialTheme.colorScheme.primaryContainer
-                else MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = if (emphasized) MaterialTheme.colorScheme.onPrimaryContainer
-                       else MaterialTheme.colorScheme.onSurface,
-    ) {
-        Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    companion object {
+        fun of(title: String, body: String): NoteContentSignature = NoteContentSignature(
+            titleLength = title.length,
+            titleHash = fnv1a64(title),
+            bodyLength = body.length,
+            bodyHash = fnv1a64(body),
+        )
+
+        private fun fnv1a64(value: String): Long {
+            var hash = -3750763034362895579L
+            for (i in 0 until value.length) {
+                hash = (hash xor value[i].code.toLong()) * 1099511628211L
+            }
+            return hash
         }
     }
 }
 
-@Composable
-private fun StatusBadge(label: String) {
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
-private fun shareNoteMarkdown(context: Context, subject: String, content: String) {
+private fun shareNoteMarkdown(context: Context, subject: String, content: String): Boolean {
     val sendIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, subject)
         putExtra(Intent.EXTRA_TEXT, content)
     }
-    context.startActivity(Intent.createChooser(sendIntent, "分享备忘录"))
+    return runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "分享备忘录"))
+        true
+    }.getOrDefault(false)
 }

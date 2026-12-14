@@ -119,4 +119,67 @@ class MemoBackupCodecTest {
         assertEquals(items, decoded)
         assertEquals(emptyList<String>(), MemoBackupCodec.decodeStringList(""))
     }
+
+    @Test
+    fun decodeRejectsDeeplyNestedJsonWithoutStackOverflow() {
+        val deep = "[".repeat(500) + "]".repeat(500)
+        assertThrows(IllegalArgumentException::class.java) {
+            MemoBackupCodec.parseJsonValue(deep)
+        }
+    }
+
+    @Test
+    fun decodeAcceptsUtf8BomAndMinimalV1NoteFields() {
+        val bomV1Json = "\uFEFF" + """
+            {
+              "schemaVersion": 1,
+              "exportedAt": 1760000000000,
+              "tags": [],
+              "notes": [
+                {
+                  "title": "旧版最小笔记",
+                  "body": "缺少可选布尔和图片字段",
+                  "createdAt": 100,
+                  "updatedAt": 200,
+                  "tagNames": [],
+                  "todos": []
+                }
+              ]
+            }
+        """.trimIndent()
+        val decoded = MemoBackupCodec.decode(bomV1Json)
+        assertEquals(1, decoded.schemaVersion)
+        assertEquals(1, decoded.notes.size)
+        assertEquals("旧版最小笔记", decoded.notes.single().title)
+        assertEquals(false, decoded.notes.single().isPinned)
+        assertEquals(false, decoded.notes.single().isArchived)
+        assertEquals(false, decoded.notes.single().reminderDone)
+        assertEquals(ReminderRepeatRule.NONE.name, decoded.notes.single().reminderRepeat)
+    }
+
+    @Test
+    fun decodeRejectsOverflowFloatAndEncodeSanitizesNonFiniteScrimAlpha() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MemoBackupCodec.parseJsonValue("""{"x": 1e400}""")
+        }
+        val docWithNaN = MemoBackupDocument(
+            exportedAt = 1_000L,
+            tags = emptyList(),
+            notes = emptyList(),
+            appearance = BackupAppearance(
+                themeMode = "SYSTEM",
+                fontScaleMode = "NORMAL",
+                preset = "ANIME_SAKURA",
+                scrimAlpha = Float.NaN,
+                animeAccentEnabled = true,
+            ),
+        )
+        val encoded = MemoBackupCodec.encode(docWithNaN)
+        val decoded = MemoBackupCodec.decode(encoded)
+        assertEquals(
+            com.example.memoapp.data.BackgroundSettings.DEFAULT_SCRIM_ALPHA,
+            decoded.appearance!!.scrimAlpha,
+            0.0001f,
+        )
+    }
 }

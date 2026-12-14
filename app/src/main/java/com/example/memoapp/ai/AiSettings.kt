@@ -19,6 +19,36 @@ data class VisionPreset(
 )
 
 /**
+ * 单个本地加密密钥的读取状态：明确区分「未配置」「正常可读」与「已有密文但当前无法解密」。
+ */
+enum class SecretKeyState {
+    EMPTY,
+    AVAILABLE,
+    UNREADABLE,
+}
+
+/**
+ * AI 设置保存结果：加密失败时不回退明文、保留旧密文，并通过 warningMessage 向用户明确提示。
+ */
+data class AiSettingsSaveResult(
+    val savedSettings: AiSettings,
+    val encryptionFailedKeys: List<String> = emptyList(),
+) {
+    val isSuccess: Boolean
+        get() = encryptionFailedKeys.isEmpty()
+
+    val warningMessage: String?
+        get() = if (encryptionFailedKeys.isEmpty()) {
+            null
+        } else {
+            "本地安全加密暂时不可用，${encryptionFailedKeys.joinToString("、")} 密钥未明文保存，已保留原有加密配置，请稍后重试"
+        }
+
+    override fun toString(): String =
+        "AiSettingsSaveResult(savedSettings=$savedSettings, encryptionFailedKeys=$encryptionFailedKeys)"
+}
+
+/**
  * DeepSeek 对话模型与可选语音转写（STT）、图片识图（Vision）接口配置。
  * 所有密钥仅保存在应用本地私有目录，不随 `.zip` 备份或系统云备份导出。
  */
@@ -35,6 +65,12 @@ data class AiSettings(
     val ttsAutoSpeak: Boolean = false,
     val ttsSpeechRate: Float = DEFAULT_TTS_SPEECH_RATE,
     val aiAutoExecuteActions: Boolean = false,
+    val deepSeekKeyState: SecretKeyState = if (deepSeekApiKey.isNotBlank()) SecretKeyState.AVAILABLE else SecretKeyState.EMPTY,
+    val sttKeyState: SecretKeyState = if (sttApiKey.isNotBlank()) SecretKeyState.AVAILABLE else SecretKeyState.EMPTY,
+    val visionKeyState: SecretKeyState = if (visionApiKey.isNotBlank()) SecretKeyState.AVAILABLE else SecretKeyState.EMPTY,
+    val clearDeepSeekKey: Boolean = false,
+    val clearSttKey: Boolean = false,
+    val clearVisionKey: Boolean = false,
 ) {
     val isDeepSeekConfigured: Boolean
         get() = deepSeekApiKey.isNotBlank() && deepSeekBaseUrl.isNotBlank()
@@ -45,7 +81,44 @@ data class AiSettings(
     val isVisionConfigured: Boolean
         get() = visionApiKey.isNotBlank() && visionBaseUrl.isNotBlank() && visionModel.isNotBlank()
 
+    val hasUnreadableSecretKeys: Boolean
+        get() = deepSeekKeyState == SecretKeyState.UNREADABLE ||
+            sttKeyState == SecretKeyState.UNREADABLE ||
+            visionKeyState == SecretKeyState.UNREADABLE
+
+    val unreadableKeyLabels: List<String>
+        get() = buildList {
+            if (deepSeekKeyState == SecretKeyState.UNREADABLE) add("DeepSeek")
+            if (sttKeyState == SecretKeyState.UNREADABLE) add("语音转写")
+            if (visionKeyState == SecretKeyState.UNREADABLE) add("图片识图")
+        }
+
+    override fun toString(): String =
+        "AiSettings(" +
+            "deepSeekApiKey=${redactSecret(deepSeekApiKey)}, " +
+            "deepSeekBaseUrl=$deepSeekBaseUrl, " +
+            "deepSeekModel=$deepSeekModel, " +
+            "sttBaseUrl=$sttBaseUrl, " +
+            "sttApiKey=${redactSecret(sttApiKey)}, " +
+            "sttModel=$sttModel, " +
+            "visionBaseUrl=$visionBaseUrl, " +
+            "visionApiKey=${redactSecret(visionApiKey)}, " +
+            "visionModel=$visionModel, " +
+            "ttsAutoSpeak=$ttsAutoSpeak, " +
+            "ttsSpeechRate=$ttsSpeechRate, " +
+            "aiAutoExecuteActions=$aiAutoExecuteActions, " +
+            "deepSeekKeyState=$deepSeekKeyState, " +
+            "sttKeyState=$sttKeyState, " +
+            "visionKeyState=$visionKeyState, " +
+            "clearDeepSeekKey=$clearDeepSeekKey, " +
+            "clearSttKey=$clearSttKey, " +
+            "clearVisionKey=$clearVisionKey" +
+            ")"
+
     companion object {
+        private fun redactSecret(secret: String): String =
+            if (secret.isNotBlank()) "***" else ""
+
         const val DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
         const val DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
         const val DEFAULT_STT_BASE_URL = "https://api.siliconflow.cn/v1"

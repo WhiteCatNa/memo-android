@@ -1,8 +1,6 @@
 package com.example.memoapp.ui
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -12,26 +10,24 @@ import com.example.memoapp.ai.AiConnectionTestResult
 import com.example.memoapp.ai.AiMemoDraft
 import com.example.memoapp.ai.AiMemoService
 import com.example.memoapp.ai.AiSettings
+import com.example.memoapp.ai.AiSettingsSaveResult
 import com.example.memoapp.ai.BatchTagSuggestion
 import com.example.memoapp.ai.HttpAiMemoService
 import com.example.memoapp.ai.NoteAiAction
 import com.example.memoapp.ai.NoteAiResult
 import com.example.memoapp.ai.WorkspaceActionExecutionResult
 import com.example.memoapp.ai.WorkspaceAiAction
-import com.example.memoapp.ai.WorkspaceChatCodec
 import com.example.memoapp.ai.WorkspaceChatMessage
 import com.example.memoapp.ai.WorkspaceQaResult
-import com.example.memoapp.data.WorkspaceUndoSnapshot
-import com.example.memoapp.data.BackupAppearance
 import com.example.memoapp.data.BackupExportResult
 import com.example.memoapp.data.BackupImportResult
+import com.example.memoapp.data.AiDraftSaveResult
 import com.example.memoapp.data.BackgroundPreset
 import com.example.memoapp.data.BackgroundSettings
 import com.example.memoapp.data.FontScaleMode
 import com.example.memoapp.data.ImageOptimizationResult
 import com.example.memoapp.data.ImageStorageStats
 import com.example.memoapp.data.InMemoryMemoPreferences
-import com.example.memoapp.data.MemoBackupArchive
 import com.example.memoapp.data.MemoPreferences
 import com.example.memoapp.data.MemoRepository
 import com.example.memoapp.data.NoteCounts
@@ -49,11 +45,16 @@ import com.example.memoapp.data.TagEntity
 import com.example.memoapp.data.TagWithCount
 import com.example.memoapp.data.ThemeMode
 import com.example.memoapp.data.TodoItemEntity
+import com.example.memoapp.data.suspendRunCatching
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,14 +63,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 
-private data class PendingNoteDraft(
+internal data class PendingNoteDraft(
     val noteId: Long,
     val title: String,
     val body: String,
@@ -81,7 +84,13 @@ class MemoViewModel(
     private val saveDebounceMs: Long = DEFAULT_SAVE_DEBOUNCE_MS,
     private val preferences: MemoPreferences = InMemoryMemoPreferences(),
     private val aiMemoService: AiMemoService = HttpAiMemoService(),
+    private val persistenceScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : ViewModel() {
+    private class QueuedNoteWrite(
+        val draft: PendingNoteDraft,
+        val completion: CompletableDeferred<Unit> = CompletableDeferred(),
+    )
+
     private val query = MutableStateFlow("")
     private val filter = MutableStateFlow(NoteFilter.All)
     private val sortOrderState = MutableStateFlow(preferences.getSortOrder())
@@ -91,14 +100,222 @@ class MemoViewModel(
     private val fontScaleModeState = MutableStateFlow(preferences.getFontScaleMode())
     private val backgroundSettingsState = MutableStateFlow(preferences.getBackgroundSettings())
     private val aiSettingsState = MutableStateFlow(preferences.getAiSettings())
-    private val workspaceChatMessagesState = MutableStateFlow(
-        WorkspaceChatCodec.decode(preferences.getWorkspaceChatHistoryJson()),
-    )
-    private val workspaceUndoSnapshots = LinkedHashMap<Long, WorkspaceUndoSnapshot>()
-    private var nextChatMessageId = (workspaceChatMessagesState.value.maxOfOrNull { it.id } ?: 0L) + 1L
 
+    private val draftStateLock = Any()
+    private val contentPersistenceMutex = Mutex()
+    private val writeQueue = ArrayDeque<QueuedNoteWrite>()
     private var pendingDraft: PendingNoteDraft? = null
-    private var pendingSaveJob: Job? = null
+    private var debounceJob: Job? = null
+    private var debounceGeneration = 0L
+    private var activeWrite: QueuedNoteWrite? = null
+    private var drainJob: Job? = null
+    private var isDraining = false
+    private var activeDraftSaveJob: Job? = null
+    private val activeSideEffectRetryJobs = mutableMapOf<Long, Job>()
+
+    private fun collectInFlightWaitersLocked(noteIds: Set<Long>?): List<CompletableDeferred<Unit>> {
+        val waiters = mutableListOf<CompletableDeferred<Unit>>()
+        val currentActive = activeWrite
+        if (currentActive != null && (noteIds == null || currentActive.draft.noteId in noteIds)) {
+            waiters += currentActive.completion
+        }
+        writeQueue.forEach { queued ->
+            if (noteIds == null || queued.draft.noteId in noteIds) {
+                waiters += queued.completion
+            }
+        }
+        return waiters
+    }
+
+    private fun enqueueAndCollectContentSaveWaiters(
+        noteIds: Set<Long>? = null,
+    ): List<CompletableDeferred<Unit>> {
+        val shouldStartDrainer: Boolean
+        val waiters: List<CompletableDeferred<Unit>>
+        synchronized(draftStateLock) {
+            val current = pendingDraft
+            if (current != null && (noteIds == null || current.noteId in noteIds)) {
+                debounceJob?.cancel()
+                debounceJob = null
+                debounceGeneration++
+                pendingDraft = null
+                writeQueue.addLast(QueuedNoteWrite(current))
+            }
+            waiters = collectInFlightWaitersLocked(noteIds)
+            shouldStartDrainer = writeQueue.isNotEmpty()
+        }
+        if (shouldStartDrainer) {
+            launchWriteDrainerIfNeeded()
+        }
+        return waiters
+    }
+
+    private fun discardPendingDraftAndCollectInFlightWaiters(
+        noteIds: Set<Long>,
+    ): List<CompletableDeferred<Unit>> {
+        val shouldStartDrainer: Boolean
+        val waiters: List<CompletableDeferred<Unit>>
+        synchronized(draftStateLock) {
+            if (pendingDraft?.noteId in noteIds) {
+                debounceJob?.cancel()
+                debounceJob = null
+                debounceGeneration++
+                pendingDraft = null
+            }
+            waiters = collectInFlightWaitersLocked(noteIds)
+            shouldStartDrainer = writeQueue.isNotEmpty()
+        }
+        if (shouldStartDrainer) {
+            launchWriteDrainerIfNeeded()
+        }
+        return waiters
+    }
+
+    private fun launchWriteDrainerIfNeeded() {
+        val jobToStart = synchronized(draftStateLock) {
+            if (isDraining || writeQueue.isEmpty()) return
+            if (!persistenceScope.isActive) {
+                while (writeQueue.isNotEmpty()) {
+                    writeQueue.removeFirst().completion.complete(Unit)
+                }
+                return
+            }
+            isDraining = true
+            persistenceScope.launch(start = CoroutineStart.LAZY) {
+                drainWriteQueue()
+            }.also { drainJob = it }
+        }
+        jobToStart.invokeOnCompletion {
+            val shouldRestart = synchronized(draftStateLock) {
+                if (drainJob === jobToStart) {
+                    drainJob = null
+                    isDraining = false
+                    if (!persistenceScope.isActive) {
+                        activeWrite?.completion?.complete(Unit)
+                        activeWrite = null
+                        while (writeQueue.isNotEmpty()) {
+                            writeQueue.removeFirst().completion.complete(Unit)
+                        }
+                        false
+                    } else {
+                        writeQueue.isNotEmpty()
+                    }
+                } else {
+                    false
+                }
+            }
+            if (shouldRestart) {
+                launchWriteDrainerIfNeeded()
+            }
+        }
+        jobToStart.start()
+    }
+
+    private suspend fun drainWriteQueue() {
+        while (true) {
+            val next = synchronized(draftStateLock) {
+                val item = writeQueue.removeFirstOrNull()
+                if (item == null) {
+                    isDraining = false
+                    drainJob = null
+                    return
+                }
+                activeWrite = item
+                item
+            }
+            try {
+                contentPersistenceMutex.withLock {
+                    withContext(NonCancellable) {
+                        suspendRunCatching {
+                            repository.updateNoteContent(
+                                next.draft.noteId,
+                                next.draft.title,
+                                next.draft.body,
+                            )
+                        }
+                    }
+                }
+            } finally {
+                synchronized(draftStateLock) {
+                    if (activeWrite === next) {
+                        activeWrite = null
+                    }
+                }
+                next.completion.complete(Unit)
+            }
+        }
+    }
+
+    private suspend fun flushAndAwaitPendingDrafts(noteIds: Set<Long>? = null) {
+        val waiters = enqueueAndCollectContentSaveWaiters(noteIds)
+        waiters.forEach { it.await() }
+    }
+
+    private fun launchAfterFlushingDraftsUnit(
+        noteIds: Set<Long>? = null,
+        action: () -> Unit,
+    ) {
+        val waiters = enqueueAndCollectContentSaveWaiters(noteIds)
+        if (waiters.isEmpty()) {
+            action()
+            return
+        }
+        viewModelScope.launch {
+            waiters.forEach { it.await() }
+            action()
+        }
+    }
+
+    private fun launchAfterFlushingDrafts(
+        noteIds: Set<Long>? = null,
+        startAction: () -> Job,
+    ): Job {
+        val waiters = enqueueAndCollectContentSaveWaiters(noteIds)
+        if (waiters.isEmpty()) {
+            return startAction()
+        }
+        return viewModelScope.launch {
+            waiters.forEach { it.await() }
+            val childJob = startAction()
+            try {
+                childJob.join()
+            } catch (c: CancellationException) {
+                childJob.cancel(c)
+                throw c
+            }
+        }
+    }
+
+    override fun onCleared() {
+        // viewModelScope 在 onCleared 之前已被取消；此处必须投递到独立的 persistenceScope 完成落盘。
+        enqueueAndCollectContentSaveWaiters(noteIds = null)
+        super.onCleared()
+    }
+
+    private fun launchSingleFlightDraftSave(block: suspend () -> Unit): Job {
+        activeDraftSaveJob?.takeIf { it.isActive }?.let { return it }
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            block()
+        }
+        activeDraftSaveJob = job
+        job.invokeOnCompletion {
+            if (activeDraftSaveJob === job) {
+                activeDraftSaveJob = null
+            }
+        }
+        job.start()
+        return job
+    }
+
+    private val workspaceCoordinator = MemoWorkspaceCoordinator(
+        scope = viewModelScope,
+        repository = repository,
+        preferences = preferences,
+        aiMemoService = aiMemoService,
+        getAiSettings = { aiSettingsState.value },
+        flushPendingDrafts = { flushAndAwaitPendingDrafts(null) },
+    )
 
     val searchQuery: StateFlow<String> = query
     val sortOrder: StateFlow<NoteSortOrder> = sortOrderState
@@ -108,10 +325,34 @@ class MemoViewModel(
     val fontScaleMode: StateFlow<FontScaleMode> = fontScaleModeState
     val backgroundSettings: StateFlow<BackgroundSettings> = backgroundSettingsState
     val aiSettings: StateFlow<AiSettings> = aiSettingsState
-    val workspaceChatMessages: StateFlow<List<WorkspaceChatMessage>> = workspaceChatMessagesState
+    val workspaceChatMessages: StateFlow<List<WorkspaceChatMessage>> = workspaceCoordinator.workspaceChatMessages
 
     val tags: StateFlow<List<TagEntity>> = repository.observeTags()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val backupAndMediaCoordinator = MemoBackupAndMediaCoordinator(
+        scope = viewModelScope,
+        repository = repository,
+        aiMemoService = aiMemoService,
+        getAiSettings = { aiSettingsState.value },
+        getTags = { tags.value },
+        getBackgroundSettings = { backgroundSettingsState.value },
+        getThemeMode = { themeModeState.value },
+        getFontScaleMode = { fontScaleModeState.value },
+        // 草稿已在 MemoViewModel 的非取消串行持久化管线中完成落盘，此处返回 null 避免在可取消任务内重复写库。
+        takeCurrentPendingDraft = { null },
+        applyRestoredTheme = ::setThemeMode,
+        applyRestoredFontScale = ::setFontScaleMode,
+        applyRestoredBackground = ::updateBackgroundSettings,
+    )
+
+    private val noteAiCoordinator = MemoNoteAiCoordinator(
+        scope = viewModelScope,
+        repository = repository,
+        aiMemoService = aiMemoService,
+        getAiSettings = { aiSettingsState.value },
+        getTags = { tags.value },
+    )
 
     val noteCounts: StateFlow<NoteCounts> = repository.observeNoteCounts()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NoteCounts())
@@ -275,23 +516,44 @@ class MemoViewModel(
         }
     }
 
-    fun createNoteFromTemplate(template: NoteTemplate, onCreated: (Long) -> Unit) {
+    fun createNoteWithImages(
+        title: String,
+        body: String,
+        imageUris: List<String>,
+        onCompleted: (noteId: Long?, importedCount: Int, failedCount: Int) -> Unit,
+    ) {
         viewModelScope.launch {
-            onCreated(repository.createNoteFromTemplate(template))
+            val noteId = repository.createNoteWithContent(title, body)
+            var imported = 0
+            var failed = 0
+            for (uri in imageUris) {
+                suspendRunCatching { repository.importAndAddImage(noteId, uri) }
+                    .onSuccess { imported += 1 }
+                    .onFailure { failed += 1 }
+            }
+            if (imported == 0 && title.isBlank() && body.isBlank()) {
+                suspendRunCatching { repository.deleteIfBlankDraft(noteId) }
+                onCompleted(null, 0, failed)
+            } else {
+                onCompleted(noteId, imported, failed)
+            }
         }
     }
 
+    fun createNoteFromTemplate(
+        template: NoteTemplate,
+        onError: ((Throwable) -> Unit)? = null,
+        onCreated: (Long) -> Unit,
+    ): Job = launchSingleFlightDraftSave {
+        suspendRunCatching { repository.createNoteFromTemplate(template) }
+            .onSuccess { onCreated(it) }
+            .onFailure { onError?.invoke(it) }
+    }
+
     fun duplicateNote(noteId: Long, onDuplicated: (Long) -> Unit) {
-        val draft = pendingDraft?.takeIf { it.noteId == noteId }
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
+        val waiters = enqueueAndCollectContentSaveWaiters(setOf(noteId))
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             repository.duplicateNote(noteId)?.let(onDuplicated)
         }
     }
@@ -300,81 +562,105 @@ class MemoViewModel(
      * 立即保存标题与正文（保留以兼容直接保存与已有测试调用）。
      */
     fun updateNoteContent(noteId: Long, title: String, body: String) {
-        if (pendingDraft?.noteId == noteId) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
+        synchronized(draftStateLock) {
+            if (pendingDraft?.noteId == noteId) {
+                debounceJob?.cancel()
+                debounceJob = null
+                debounceGeneration++
+                pendingDraft = null
+            }
+            writeQueue.addLast(
+                QueuedNoteWrite(PendingNoteDraft(noteId = noteId, title = title, body = body)),
+            )
         }
-        viewModelScope.launch {
-            repository.updateNoteContent(noteId, title, body)
-        }
+        launchWriteDrainerIfNeeded()
     }
 
     /**
      * 防抖自动保存：合并短时间内的连续按键输入，避免每次击键并发写库造成乱序覆盖。
+     * 防抖计时器与串行非取消写库管线严格分离，取消计时器绝不会中断已开始的数据库写入。
      */
     fun scheduleNoteContentSave(noteId: Long, title: String, body: String) {
-        val previous = pendingDraft
-        if (previous != null && previous.noteId != noteId) {
-            flushDraftInternal(previous)
-        }
-        pendingDraft = PendingNoteDraft(noteId = noteId, title = title, body = body)
-        pendingSaveJob?.cancel()
-        pendingSaveJob = viewModelScope.launch {
-            delay(saveDebounceMs)
-            val draft = pendingDraft ?: return@launch
-            if (draft.noteId == noteId) {
-                pendingDraft = null
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
+        val shouldStartDrainer: Boolean
+        val token: Long
+        synchronized(draftStateLock) {
+            val previous = pendingDraft
+            if (previous != null && previous.noteId != noteId) {
+                writeQueue.addLast(QueuedNoteWrite(previous))
+                shouldStartDrainer = true
+            } else {
+                shouldStartDrainer = false
             }
+            pendingDraft = PendingNoteDraft(noteId = noteId, title = title, body = body)
+            debounceJob?.cancel()
+            debounceJob = null
+            token = ++debounceGeneration
+        }
+        if (shouldStartDrainer) {
+            launchWriteDrainerIfNeeded()
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            delay(saveDebounceMs)
+            val enqueued = synchronized(draftStateLock) {
+                if (debounceGeneration == token && pendingDraft?.noteId == noteId) {
+                    val ready = pendingDraft
+                    pendingDraft = null
+                    debounceJob = null
+                    if (ready != null) {
+                        writeQueue.addLast(QueuedNoteWrite(ready))
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+            if (enqueued) {
+                launchWriteDrainerIfNeeded()
+            }
+        }
+        val shouldStartTimer = synchronized(draftStateLock) {
+            if (debounceGeneration == token) {
+                debounceJob = job
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldStartTimer) {
+            job.start()
+        } else {
+            job.cancel()
         }
     }
 
     /**
-     * 立即将挂起中的未落盘草稿写入数据库，常用于返回列表、归档或界面销毁前。
+     * 立即将挂起中的未落盘草稿写入数据库，并等待进行中的内容写入落盘后再触发回调。
      */
     fun flushPendingNoteSave(noteId: Long? = null, onFlushed: (() -> Unit)? = null) {
-        val draft = pendingDraft
-        if (draft == null || (noteId != null && draft.noteId != noteId)) {
+        val waiters = enqueueAndCollectContentSaveWaiters(noteId?.let { setOf(it) })
+        if (waiters.isEmpty()) {
             onFlushed?.invoke()
             return
         }
-        pendingSaveJob?.cancel()
-        pendingSaveJob = null
-        pendingDraft = null
         viewModelScope.launch {
-            repository.updateNoteContent(draft.noteId, draft.title, draft.body)
+            waiters.forEach { it.await() }
             onFlushed?.invoke()
         }
     }
 
     /**
-     * 退出编辑页时的收尾动作：先刷入挂起修改；若是刚新建且完全空白的笔记则自动清理。
+     * 退出编辑页时的收尾动作：先刷入并等待挂起/进行中的内容修改落盘；若是刚新建且完全空白的笔记则自动清理。
      */
     fun finishEditingNote(noteId: Long, cleanupBlankDraft: Boolean, onFinished: () -> Unit) {
-        val draft = pendingDraft?.takeIf { it.noteId == noteId }
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
+        val waiters = enqueueAndCollectContentSaveWaiters(setOf(noteId))
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             if (cleanupBlankDraft) {
                 repository.deleteIfBlankDraft(noteId)
             }
             onFinished()
-        }
-    }
-
-    private fun flushDraftInternal(draft: PendingNoteDraft) {
-        pendingSaveJob?.cancel()
-        pendingSaveJob = null
-        pendingDraft = null
-        viewModelScope.launch {
-            repository.updateNoteContent(draft.noteId, draft.title, draft.body)
         }
     }
 
@@ -390,27 +676,18 @@ class MemoViewModel(
             onCompleted?.invoke(0)
             return
         }
-        val draft = takePendingDraftIfIn(targetIds)
+        val waiters = enqueueAndCollectContentSaveWaiters(targetIds.toSet())
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             val count = repository.setPinnedBatch(targetIds, pinned)
             onCompleted?.invoke(count)
         }
     }
 
     fun setArchived(noteId: Long, archived: Boolean, onArchived: (() -> Unit)? = null) {
-        val draft = pendingDraft?.takeIf { it.noteId == noteId }
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
+        val waiters = enqueueAndCollectContentSaveWaiters(setOf(noteId))
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             repository.setArchived(noteId, archived)
             if (archived) onArchived?.invoke()
         }
@@ -422,11 +699,9 @@ class MemoViewModel(
             onCompleted?.invoke(0)
             return
         }
-        val draft = takePendingDraftIfIn(targetIds)
+        val waiters = enqueueAndCollectContentSaveWaiters(targetIds.toSet())
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             val count = repository.setArchivedBatch(targetIds, archived)
             onCompleted?.invoke(count)
         }
@@ -443,19 +718,12 @@ class MemoViewModel(
     }
 
     /**
-     * 移入“最近删除”回收站：先刷入挂起草稿，确保恢复后内容完整不丢失。
+     * 移入“最近删除”回收站：先刷入并等待挂起/进行中的草稿落盘，确保恢复后内容完整不丢失。
      */
     fun moveNoteToTrash(noteId: Long, onMoved: (() -> Unit)? = null) {
-        val draft = pendingDraft?.takeIf { it.noteId == noteId }
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
+        val waiters = enqueueAndCollectContentSaveWaiters(setOf(noteId))
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             repository.moveNoteToTrash(noteId)
             onMoved?.invoke()
         }
@@ -467,11 +735,9 @@ class MemoViewModel(
             onMoved?.invoke(0)
             return
         }
-        val draft = takePendingDraftIfIn(targetIds)
+        val waiters = enqueueAndCollectContentSaveWaiters(targetIds.toSet())
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             val count = repository.moveNotesToTrash(targetIds)
             onMoved?.invoke(count)
         }
@@ -500,15 +766,12 @@ class MemoViewModel(
     }
 
     /**
-     * 永久删除单条备忘录（不可恢复）。
+     * 永久删除单条备忘录（不可恢复）：丢弃未开始的防抖草稿，并等待已在进行中的写入结束后再删库。
      */
     fun deleteNote(noteId: Long, onDeleted: () -> Unit) {
-        if (pendingDraft?.noteId == noteId) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
+        val waiters = discardPendingDraftAndCollectInFlightWaiters(setOf(noteId))
         viewModelScope.launch {
+            waiters.forEach { it.await() }
             repository.deleteNote(noteId)
             onDeleted()
         }
@@ -520,19 +783,12 @@ class MemoViewModel(
             onDeleted?.invoke(0)
             return
         }
-        takePendingDraftIfIn(targetIds)
+        val waiters = discardPendingDraftAndCollectInFlightWaiters(targetIds.toSet())
         viewModelScope.launch {
+            waiters.forEach { it.await() }
             val count = repository.deleteNotesPermanently(targetIds)
             onDeleted?.invoke(count)
         }
-    }
-
-    private fun takePendingDraftIfIn(noteIds: List<Long>): PendingNoteDraft? {
-        val draft = pendingDraft?.takeIf { it.noteId in noteIds } ?: return null
-        pendingSaveJob?.cancel()
-        pendingSaveJob = null
-        pendingDraft = null
-        return draft
     }
 
     /**
@@ -591,7 +847,7 @@ class MemoViewModel(
 
     fun importAndAddImage(noteId: Long, sourceUri: String, onError: ((Throwable) -> Unit)? = null) {
         viewModelScope.launch {
-            runCatching { repository.importAndAddImage(noteId, sourceUri) }
+            suspendRunCatching { repository.importAndAddImage(noteId, sourceUri) }
                 .onFailure { onError?.invoke(it) }
         }
     }
@@ -637,11 +893,9 @@ class MemoViewModel(
             onCompleted?.invoke(0)
             return
         }
-        val draft = takePendingDraftIfIn(targetIds)
+        val waiters = enqueueAndCollectContentSaveWaiters(targetIds.toSet())
         viewModelScope.launch {
-            if (draft != null) {
-                repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-            }
+            waiters.forEach { it.await() }
             val count = repository.addTagToNotesBatch(targetIds, tagId)
             onCompleted?.invoke(count)
         }
@@ -650,50 +904,16 @@ class MemoViewModel(
     fun exportBackupJson(
         onSuccess: (String) -> Unit,
         onError: (Throwable) -> Unit,
-    ) {
-        val draft = pendingDraft
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
-        viewModelScope.launch {
-            runCatching {
-                if (draft != null) {
-                    repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-                }
-                withContext(Dispatchers.IO) {
-                    repository.exportBackupJson()
-                }
-            }
-                .onSuccess(onSuccess)
-                .onFailure(onError)
-        }
+    ) = launchAfterFlushingDraftsUnit {
+        backupAndMediaCoordinator.exportBackupJson(onSuccess, onError)
     }
 
     fun importBackupJson(
         json: String,
         onSuccess: (BackupImportResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ) {
-        val draft = pendingDraft
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
-        viewModelScope.launch {
-            runCatching {
-                if (draft != null) {
-                    repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-                }
-                withContext(Dispatchers.IO) {
-                    repository.importBackupJson(json)
-                }
-            }
-                .onSuccess(onSuccess)
-                .onFailure(onError)
-        }
+    ) = launchAfterFlushingDraftsUnit {
+        backupAndMediaCoordinator.importBackupJson(json, onSuccess, onError)
     }
 
     fun inspectImageStorageStats(onResult: (ImageStorageStats) -> Unit) {
@@ -705,70 +925,18 @@ class MemoViewModel(
     fun optimizeImageStorage(
         onCompleted: (ImageOptimizationResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job = launchAiRequest(
-        block = { repository.optimizeImageStorage() },
-        onSuccess = onCompleted,
-        onError = onError,
-    )
+    ): Job = viewModelScope.launch {
+        suspendRunCatching { repository.optimizeImageStorage() }
+            .onSuccess(onCompleted)
+            .onFailure(onError)
+    }
 
     fun exportBackupArchive(
         openOutputStream: () -> OutputStream?,
         onSuccess: (BackupExportResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ) {
-        val draft = pendingDraft
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
-        val bg = backgroundSettingsState.value
-        val theme = themeModeState.value
-        val scale = fontScaleModeState.value
-        viewModelScope.launch {
-            runCatching {
-                if (draft != null) {
-                    repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-                }
-                withContext(Dispatchers.IO) {
-                    val customWallpaperBytes = if (
-                        bg.preset == BackgroundPreset.CUSTOM_IMAGE &&
-                        bg.customImagePath.isNotBlank()
-                    ) {
-                        runCatching {
-                            val file = File(bg.customImagePath)
-                            if (file.isFile && file.length() in 1L..MemoBackupArchive.MAX_SINGLE_IMAGE_BYTES) {
-                                file.readBytes()
-                            } else {
-                                null
-                            }
-                        }.getOrNull()
-                    } else {
-                        null
-                    }
-                    val backupAppearance = BackupAppearance(
-                        themeMode = theme.name,
-                        fontScaleMode = scale.name,
-                        preset = bg.preset.name,
-                        scrimAlpha = bg.scrimAlpha,
-                        animeAccentEnabled = bg.animeAccentEnabled,
-                        customAccentArgb = bg.customAccentArgb,
-                        customSecondaryArgb = bg.customSecondaryArgb,
-                        customWallpaperArchivePath = if (customWallpaperBytes != null) MemoBackupArchive.WALLPAPER_ENTRY else null,
-                    )
-                    val stream = openOutputStream() ?: error("无法写入目标文件")
-                    stream.use { output ->
-                        repository.exportBackupArchive(
-                            output = output,
-                            appearance = backupAppearance,
-                            customWallpaperBytes = customWallpaperBytes,
-                        )
-                    }
-                }
-            }
-                .onSuccess(onSuccess)
-                .onFailure(onError)
-        }
+    ) = launchAfterFlushingDraftsUnit {
+        backupAndMediaCoordinator.exportBackupArchive(openOutputStream, onSuccess, onError)
     }
 
     fun importBackupStream(
@@ -776,70 +944,11 @@ class MemoViewModel(
         wallpaperSaver: (suspend (ByteArray) -> String)? = null,
         onSuccess: (BackupImportResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ) {
-        val draft = pendingDraft
-        if (draft != null) {
-            pendingSaveJob?.cancel()
-            pendingSaveJob = null
-            pendingDraft = null
-        }
-        viewModelScope.launch {
-            runCatching {
-                if (draft != null) {
-                    repository.updateNoteContent(draft.noteId, draft.title, draft.body)
-                }
-                withContext(Dispatchers.IO) {
-                    val stream = openInputStream() ?: error("无法打开所选备份文件")
-                    stream.use { input ->
-                        repository.importBackupStream(input) { app, wallpaperBytes ->
-                            val restoredTheme = ThemeMode.entries.firstOrNull { it.name == app.themeMode }
-                            val restoredScale = FontScaleMode.entries.firstOrNull { it.name == app.fontScaleMode }
-                            val restoredPreset = BackgroundPreset.entries.firstOrNull { it.name == app.preset }
-                            val savedWallpaperPath = if (wallpaperBytes != null && wallpaperSaver != null) {
-                                runCatching { wallpaperSaver(wallpaperBytes) }.getOrNull().orEmpty()
-                            } else {
-                                ""
-                            }
-                            withContext(Dispatchers.Main.immediate) {
-                                if (restoredTheme != null) setThemeMode(restoredTheme)
-                                if (restoredScale != null) setFontScaleMode(restoredScale)
-                                if (restoredPreset != null) {
-                                    val finalPreset = if (
-                                        restoredPreset == BackgroundPreset.CUSTOM_IMAGE &&
-                                        savedWallpaperPath.isBlank()
-                                    ) {
-                                        BackgroundPreset.ANIME_SAKURA
-                                    } else {
-                                        restoredPreset
-                                    }
-                                    updateBackgroundSettings(
-                                        backgroundSettingsState.value.copy(
-                                            preset = finalPreset,
-                                            customImagePath = savedWallpaperPath.ifBlank {
-                                                if (finalPreset == BackgroundPreset.CUSTOM_IMAGE) {
-                                                    backgroundSettingsState.value.customImagePath
-                                                } else {
-                                                    ""
-                                                }
-                                            },
-                                            scrimAlpha = app.scrimAlpha,
-                                            animeAccentEnabled = app.animeAccentEnabled,
-                                            customAccentArgb = app.customAccentArgb,
-                                            customSecondaryArgb = app.customSecondaryArgb,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-                .onSuccess(onSuccess)
-                .onFailure(onError)
-        }
+    ) = launchAfterFlushingDraftsUnit {
+        backupAndMediaCoordinator.importBackupStream(openInputStream, wallpaperSaver, onSuccess, onError)
     }
 
-    fun updateAiSettings(settings: AiSettings) {
+    fun updateAiSettings(settings: AiSettings): AiSettingsSaveResult {
         val normalized = settings.copy(
             deepSeekApiKey = settings.deepSeekApiKey.trim(),
             deepSeekBaseUrl = settings.deepSeekBaseUrl.trim().ifEmpty { AiSettings.DEFAULT_DEEPSEEK_BASE_URL },
@@ -851,83 +960,50 @@ class MemoViewModel(
             visionApiKey = settings.visionApiKey.trim(),
             visionModel = settings.visionModel.trim().ifEmpty { AiSettings.DEFAULT_VISION_MODEL },
         )
-        aiSettingsState.value = normalized
-        preferences.setAiSettings(normalized)
+        val result = preferences.saveAiSettings(normalized)
+        aiSettingsState.value = result.savedSettings
+        return result
     }
 
-    private fun <T> launchAiRequest(
-        block: suspend () -> T,
-        onSuccess: (T) -> Unit,
-        onError: (Throwable) -> Unit,
-    ): Job = viewModelScope.launch {
-        try {
-            val result = block()
-            onSuccess(result)
-        } catch (c: CancellationException) {
-            throw c
-        } catch (t: Throwable) {
-            onError(t)
-        }
+    fun reloadAiSettings(): AiSettings {
+        val reloaded = preferences.getAiSettings()
+        aiSettingsState.value = reloaded
+        return reloaded
     }
 
     fun testDeepSeekConnection(
         settings: AiSettings = aiSettingsState.value,
         onSuccess: (AiConnectionTestResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job = launchAiRequest(
-        block = { aiMemoService.testDeepSeekConnection(settings) },
-        onSuccess = onSuccess,
-        onError = onError,
-    )
+    ): Job = noteAiCoordinator.testDeepSeekConnection(settings, onSuccess, onError)
 
     fun transcribeVoiceAudio(
         audioFile: File,
         onSuccess: (String) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        return viewModelScope.launch {
-            try {
-                val text = aiMemoService.transcribeAudio(audioFile, currentSettings)
-                onSuccess(text)
-            } catch (c: CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                onError(t)
-            } finally {
-                audioFile.delete()
-            }
-        }
-    }
+    ): Job = noteAiCoordinator.transcribeVoiceAudio(audioFile, onSuccess, onError)
 
     fun generateAiMemoDraft(
         transcript: String,
         onSuccess: (AiMemoDraft) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val existingTagNames = tags.value.map { it.name }
-        return launchAiRequest(
-            block = {
-                aiMemoService.generateMemoDraft(
-                    transcript = transcript,
-                    existingTagNames = existingTagNames,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
-    }
+    ): Job = noteAiCoordinator.generateAiMemoDraft(transcript, onSuccess, onError)
 
     fun saveAiMemoDraft(
         draft: AiMemoDraft,
+        onPartialSuccess: ((AiDraftSaveResult) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
         onCreated: (Long) -> Unit,
-    ) {
-        viewModelScope.launch {
-            val id = repository.createNoteFromAiDraft(draft)
-            onCreated(id)
-        }
+    ): Job = launchSingleFlightDraftSave {
+        suspendRunCatching { repository.createNoteFromAiDraftDetailed(draft) }
+            .onSuccess { result ->
+                if (result.isFullySucceeded || onPartialSuccess == null) {
+                    onCreated(result.noteId)
+                } else {
+                    onPartialSuccess(result)
+                }
+            }
+            .onFailure { onError?.invoke(it) }
     }
 
     fun runNoteAiAction(
@@ -940,41 +1016,17 @@ class MemoViewModel(
         onStreamUpdate: ((String, Boolean) -> Unit)? = null,
         onSuccess: (NoteAiResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val allTagNames = tags.value.map { it.name }
-        return launchAiRequest(
-            block = {
-                val callerScope = viewModelScope
-                val requestJob = currentCoroutineContext()[Job]
-                aiMemoService.runNoteAction(
-                    action = action,
-                    title = title,
-                    body = body,
-                    existingTodos = existingTodos,
-                    existingNoteTags = existingNoteTags,
-                    allTagNames = allTagNames,
-                    customPrompt = customPrompt,
-                    settings = currentSettings,
-                    onStreamUpdate = if (onStreamUpdate != null) {
-                        { textSoFar, thinking ->
-                            if (requestJob?.isCancelled == false) {
-                                callerScope.launch(Dispatchers.Main.immediate) {
-                                    if (!requestJob.isCancelled) {
-                                        onStreamUpdate(textSoFar, thinking)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
-    }
+    ): Job = noteAiCoordinator.runNoteAiAction(
+        action = action,
+        title = title,
+        body = body,
+        existingTodos = existingTodos,
+        existingNoteTags = existingNoteTags,
+        customPrompt = customPrompt,
+        onStreamUpdate = onStreamUpdate,
+        onSuccess = onSuccess,
+        onError = onError,
+    )
 
     fun appendTodosToNote(
         noteId: Long,
@@ -998,93 +1050,20 @@ class MemoViewModel(
         }
     }
 
-    private fun persistWorkspaceChatHistory() {
-        preferences.setWorkspaceChatHistoryJson(
-            WorkspaceChatCodec.encode(workspaceChatMessagesState.value),
-        )
-    }
-
-    fun clearWorkspaceChatHistory() {
-        workspaceUndoSnapshots.clear()
-        workspaceChatMessagesState.value = emptyList()
-        preferences.setWorkspaceChatHistoryJson("")
-    }
+    fun clearWorkspaceChatHistory() = workspaceCoordinator.clearWorkspaceChatHistory()
 
     fun executeWorkspaceAiActions(
         messageId: Long,
         actions: List<WorkspaceAiAction>,
         onCompleted: (WorkspaceActionExecutionResult) -> Unit = {},
         onError: (Throwable) -> Unit = {},
-    ): Job = launchAiRequest(
-        block = {
-            withContext(Dispatchers.IO) {
-                repository.executeWorkspaceAiActionsWithSnapshot(messageId, actions)
-            }
-        },
-        onSuccess = { (result, snapshot) ->
-            if (snapshot != null) {
-                workspaceUndoSnapshots[messageId] = snapshot
-            } else {
-                workspaceUndoSnapshots.remove(messageId)
-            }
-            val summaryText = if (result.summaryLines.isNotEmpty()) {
-                result.summaryLines.joinToString("；")
-            } else {
-                "已执行 ${result.appliedCount} 项操作"
-            }
-            workspaceChatMessagesState.value = workspaceChatMessagesState.value.map { msg ->
-                if (msg.id == messageId) {
-                    msg.copy(
-                        actionsApplied = true,
-                        executionSummary = summaryText,
-                        canUndoActions = snapshot != null,
-                        actionsUndone = false,
-                    )
-                } else {
-                    msg
-                }
-            }
-            persistWorkspaceChatHistory()
-            onCompleted(result)
-        },
-        onError = onError,
-    )
+    ): Job = workspaceCoordinator.executeWorkspaceAiActions(messageId, actions, onCompleted, onError)
 
     fun undoWorkspaceAiActions(
         messageId: Long,
         onCompleted: (Int) -> Unit = {},
         onError: (Throwable) -> Unit = {},
-    ): Job {
-        val snapshot = workspaceUndoSnapshots[messageId]
-        if (snapshot == null) {
-            onError(IllegalStateException("当前会话暂无可撤销的操作快照"))
-            return Job().apply { complete() }
-        }
-        return launchAiRequest(
-            block = {
-                withContext(Dispatchers.IO) {
-                    repository.undoWorkspaceAiActions(snapshot)
-                }
-            },
-            onSuccess = { reverted ->
-                workspaceUndoSnapshots.remove(messageId)
-                workspaceChatMessagesState.value = workspaceChatMessagesState.value.map { msg ->
-                    if (msg.id == messageId) {
-                        msg.copy(
-                            canUndoActions = false,
-                            actionsUndone = true,
-                            executionSummary = "已撤销本轮 AI 改动",
-                        )
-                    } else {
-                        msg
-                    }
-                }
-                persistWorkspaceChatHistory()
-                onCompleted(reverted)
-            },
-            onError = onError,
-        )
-    }
+    ): Job = workspaceCoordinator.undoWorkspaceAiActions(messageId, onCompleted, onError)
 
     fun askWorkspaceAi(
         question: String,
@@ -1092,127 +1071,29 @@ class MemoViewModel(
         onStreamUpdate: ((String, Boolean) -> Unit)? = null,
         onSuccess: (WorkspaceQaResult) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val cleanQuestion = question.trim()
-        val priorHistory = workspaceChatMessagesState.value
-        if (cleanQuestion.isNotEmpty()) {
-            val userMsg = WorkspaceChatMessage(
-                id = nextChatMessageId++,
-                role = "user",
-                content = cleanQuestion,
-            )
-            workspaceChatMessagesState.value = priorHistory + userMsg
-            persistWorkspaceChatHistory()
-        }
-        return launchAiRequest(
-            block = {
-                val allNotes = withContext(Dispatchers.IO) {
-                    repository.getAllNotesWithTodosForAi()
-                }
-                val callerScope = viewModelScope
-                val requestJob = currentCoroutineContext()[Job]
-                aiMemoService.askWorkspace(
-                    question = question,
-                    notes = allNotes,
-                    settings = currentSettings,
-                    history = priorHistory,
-                    focusedNoteIds = focusedNoteIds,
-                    onStreamUpdate = if (onStreamUpdate != null) {
-                        { textSoFar, thinking ->
-                            if (requestJob?.isCancelled == false) {
-                                callerScope.launch(Dispatchers.Main.immediate) {
-                                    if (!requestJob.isCancelled) {
-                                        onStreamUpdate(textSoFar, thinking)
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                )
-            },
-            onSuccess = { result ->
-                val assistantMsg = WorkspaceChatMessage(
-                    id = nextChatMessageId++,
-                    role = "assistant",
-                    content = result.answer,
-                    referencedNoteIds = result.referencedNoteIds,
-                    actions = result.actions,
-                )
-                workspaceChatMessagesState.value = workspaceChatMessagesState.value + assistantMsg
-                persistWorkspaceChatHistory()
-                onSuccess(result)
-            },
-            onError = onError,
-        )
-    }
+    ): Job = workspaceCoordinator.askWorkspaceAi(question, focusedNoteIds, onStreamUpdate, onSuccess, onError)
 
     fun generateDailyBriefAi(
         onSuccess: (AiMemoDraft) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        return launchAiRequest(
-            block = {
-                val activeNotes = withContext(Dispatchers.IO) {
-                    repository.getActiveNotesWithTodos()
-                }
-                aiMemoService.generateDailyBrief(
-                    notes = activeNotes,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
+    ): Job = launchAfterFlushingDrafts(noteIds = null) {
+        noteAiCoordinator.generateDailyBriefAi(onSuccess, onError)
     }
 
     fun summarizeNotesBatchAi(
         noteIds: List<Long>,
         onSuccess: (AiMemoDraft) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val allTagNames = tags.value.map { it.name }
-        return launchAiRequest(
-            block = {
-                val selectedNotes = withContext(Dispatchers.IO) {
-                    repository.getNotesWithTodosByIds(noteIds)
-                }
-                aiMemoService.summarizeSelectedNotes(
-                    notes = selectedNotes,
-                    allTagNames = allTagNames,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
+    ): Job = launchAfterFlushingDrafts(noteIds = noteIds.toSet()) {
+        noteAiCoordinator.summarizeNotesBatchAi(noteIds, onSuccess, onError)
     }
 
     fun suggestBatchTagsAi(
         noteIds: List<Long>,
         onSuccess: (List<BatchTagSuggestion>) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val allTagNames = tags.value.map { it.name }
-        return launchAiRequest(
-            block = {
-                val selectedNotes = withContext(Dispatchers.IO) {
-                    repository.getNotesWithTodosByIds(noteIds)
-                }
-                aiMemoService.suggestBatchTags(
-                    notes = selectedNotes,
-                    allTagNames = allTagNames,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
+    ): Job = launchAfterFlushingDrafts(noteIds = noteIds.toSet()) {
+        noteAiCoordinator.suggestBatchTagsAi(noteIds, onSuccess, onError)
     }
 
     fun applyBatchTagSuggestions(
@@ -1231,43 +1112,91 @@ class MemoViewModel(
         hint: String = "",
         onSuccess: (AiMemoDraft) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        val existingTagNames = tags.value.map { it.name }
-        val appContext = context.applicationContext
-        return launchAiRequest(
-            block = {
-                val rawBytes = withContext(Dispatchers.IO) {
-                    appContext.contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
-                } ?: error("无法读取所选图片")
-                val (preparedBytes, mimeType) = withContext(Dispatchers.Default) {
-                    prepareImageForVision(rawBytes)
-                }
-                aiMemoService.extractMemoDraftFromImage(
-                    imageBytes = preparedBytes,
-                    mimeType = mimeType,
-                    hint = hint,
-                    existingTagNames = existingTagNames,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
-    }
+    ): Job = backupAndMediaCoordinator.extractMemoDraftFromImageUri(context, imageUri, hint, onSuccess, onError)
 
     fun saveVisionMemoDraft(
         draft: AiMemoDraft,
         attachImageUri: Uri?,
+        onPartialSuccess: ((AiDraftSaveResult) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
         onCreated: (Long) -> Unit,
-    ) {
-        viewModelScope.launch {
-            val id = repository.createNoteFromAiDraft(draft)
-            if (attachImageUri != null) {
-                runCatching { repository.addImage(id, attachImageUri.toString()) }
+    ): Job = saveVisionMemoDraftWithUriString(
+        draft = draft,
+        attachImageUriString = attachImageUri?.toString(),
+        onPartialSuccess = onPartialSuccess,
+        onError = onError,
+        onCreated = onCreated,
+    )
+
+    internal fun saveVisionMemoDraftWithUriString(
+        draft: AiMemoDraft,
+        attachImageUriString: String?,
+        onPartialSuccess: ((AiDraftSaveResult) -> Unit)? = null,
+        onError: ((Throwable) -> Unit)? = null,
+        onCreated: (Long) -> Unit,
+    ): Job = launchSingleFlightDraftSave {
+        suspendRunCatching { repository.createNoteFromAiDraftDetailed(draft) }
+            .onSuccess { baseResult ->
+                var imageError: Throwable? = null
+                if (!attachImageUriString.isNullOrBlank()) {
+                    suspendRunCatching {
+                        repository.importAndAddImage(baseResult.noteId, attachImageUriString)
+                    }.onFailure { imageError = it }
+                }
+                val finalResult = baseResult.copy(imageAttachError = imageError)
+                if (finalResult.isFullySucceeded || onPartialSuccess == null) {
+                    onCreated(finalResult.noteId)
+                } else {
+                    onPartialSuccess(finalResult)
+                }
             }
-            onCreated(id)
+            .onFailure { onError?.invoke(it) }
+    }
+
+    /**
+     * 仅对已提交的同一 noteId 重试失败的后置副作用（提醒调度 / 附加原图），绝不重建笔记，
+     * 并按 noteId 防重入，避免快速连点导致重复附图。
+     */
+    fun retryDraftPostCommitSideEffects(
+        noteId: Long,
+        retryReminder: Boolean,
+        attachImageUri: String? = null,
+        onCompleted: (AiDraftSaveResult) -> Unit,
+    ): Job {
+        activeSideEffectRetryJobs[noteId]?.takeIf { it.isActive }?.let { return it }
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var reminderError: Throwable? = null
+            var imageError: Throwable? = null
+            if (retryReminder) {
+                suspendRunCatching { repository.retryScheduleNoteReminder(noteId) }
+                    .onSuccess { scheduled ->
+                        if (!scheduled) {
+                            reminderError = IllegalStateException("原提醒已过期或已取消，未重新设置")
+                        }
+                    }
+                    .onFailure { reminderError = it }
+            }
+            if (!attachImageUri.isNullOrBlank()) {
+                suspendRunCatching { repository.importAndAddImage(noteId, attachImageUri) }
+                    .onFailure { imageError = it }
+            }
+            onCompleted(
+                AiDraftSaveResult(
+                    noteId = noteId,
+                    reminderScheduleError = reminderError,
+                    imageAttachError = imageError,
+                ),
+            )
         }
+        activeSideEffectRetryJobs[noteId] = job
+        job.invokeOnCompletion {
+            if (activeSideEffectRetryJobs[noteId] === job) {
+                activeSideEffectRetryJobs.remove(noteId)
+            }
+        }
+        job.start()
+        return job
     }
 
     fun analyzeNoteImageAi(
@@ -1275,71 +1204,10 @@ class MemoViewModel(
         prompt: String = "",
         onSuccess: (String) -> Unit,
         onError: (Throwable) -> Unit,
-    ): Job {
-        val currentSettings = aiSettingsState.value
-        return launchAiRequest(
-            block = {
-                val rawBytes = withContext(Dispatchers.IO) {
-                    repository.readNoteImageBytes(imageUri)
-                } ?: error("无法读取该图片文件")
-                val (preparedBytes, mimeType) = withContext(Dispatchers.Default) {
-                    prepareImageForVision(rawBytes)
-                }
-                aiMemoService.analyzeImageBytes(
-                    imageBytes = preparedBytes,
-                    mimeType = mimeType,
-                    prompt = prompt,
-                    settings = currentSettings,
-                )
-            },
-            onSuccess = onSuccess,
-            onError = onError,
-        )
-    }
-
-    private fun prepareImageForVision(rawBytes: ByteArray): Pair<ByteArray, String> {
-        val isPng = rawBytes.size >= 4 &&
-            rawBytes[0] == 0x89.toByte() &&
-            rawBytes[1] == 0x50.toByte() &&
-            rawBytes[2] == 0x4E.toByte() &&
-            rawBytes[3] == 0x47.toByte()
-        val defaultMime = if (isPng) "image/png" else "image/jpeg"
-        if (rawBytes.size <= MAX_DIRECT_VISION_BYTES) {
-            return rawBytes to defaultMime
-        }
-
-        val compressed = runCatching {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-            var sampleSize = 1
-            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-            while (maxSide / sampleSize > MAX_VISION_IMAGE_DIMENSION) {
-                sampleSize *= 2
-            }
-            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-            val bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
-                ?: return@runCatching null
-            try {
-                ByteArrayOutputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                    out.toByteArray()
-                }
-            } finally {
-                bitmap.recycle()
-            }
-        }.getOrNull()
-
-        return if (compressed != null && compressed.isNotEmpty()) {
-            compressed to "image/jpeg"
-        } else {
-            rawBytes to defaultMime
-        }
-    }
+    ): Job = backupAndMediaCoordinator.analyzeNoteImageAi(imageUri, prompt, onSuccess, onError)
 
     companion object {
         const val DEFAULT_SAVE_DEBOUNCE_MS = 350L
-        private const val MAX_DIRECT_VISION_BYTES = 2 * 1024 * 1024
-        private const val MAX_VISION_IMAGE_DIMENSION = 1600
     }
 }
 

@@ -133,14 +133,24 @@ interface NoteDao {
     @Query("UPDATE notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updatePinned(noteId: Long, isPinned: Boolean, updatedAt: Long)
 
-    @Query("UPDATE notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id IN (:noteIds)")
-    suspend fun updatePinnedBatch(noteIds: List<Long>, isPinned: Boolean, updatedAt: Long)
+    @Transaction
+    suspend fun updatePinnedBatch(noteIds: List<Long>, isPinned: Boolean, updatedAt: Long) {
+        if (noteIds.isEmpty()) return
+        noteIds.distinct().forEach { noteId ->
+            updatePinned(noteId = noteId, isPinned = isPinned, updatedAt = updatedAt)
+        }
+    }
 
     @Query("UPDATE notes SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun updateArchived(noteId: Long, isArchived: Boolean, updatedAt: Long)
 
-    @Query("UPDATE notes SET isArchived = :isArchived, updatedAt = :updatedAt WHERE id IN (:noteIds)")
-    suspend fun updateArchivedBatch(noteIds: List<Long>, isArchived: Boolean, updatedAt: Long)
+    @Transaction
+    suspend fun updateArchivedBatch(noteIds: List<Long>, isArchived: Boolean, updatedAt: Long) {
+        if (noteIds.isEmpty()) return
+        noteIds.distinct().forEach { noteId ->
+            updateArchived(noteId = noteId, isArchived = isArchived, updatedAt = updatedAt)
+        }
+    }
 
     @Query(
         """
@@ -149,33 +159,39 @@ interface NoteDao {
             isPinned = 0,
             reminderAt = NULL,
             reminderDone = 0,
+            reminderRepeat = 'NONE',
             updatedAt = :updatedAt
         WHERE id = :noteId
         """
     )
     suspend fun moveToTrash(noteId: Long, deletedAt: Long, updatedAt: Long)
 
-    @Query(
-        """
-        UPDATE notes
-        SET deletedAt = :deletedAt,
-            isPinned = 0,
-            reminderAt = NULL,
-            reminderDone = 0,
-            updatedAt = :updatedAt
-        WHERE id IN (:noteIds)
-        """
-    )
-    suspend fun moveToTrashBatch(noteIds: List<Long>, deletedAt: Long, updatedAt: Long)
+    @Transaction
+    suspend fun moveToTrashBatch(noteIds: List<Long>, deletedAt: Long, updatedAt: Long) {
+        if (noteIds.isEmpty()) return
+        noteIds.distinct().forEach { noteId ->
+            moveToTrash(noteId = noteId, deletedAt = deletedAt, updatedAt = updatedAt)
+        }
+    }
 
     @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun restoreFromTrash(noteId: Long, updatedAt: Long)
 
-    @Query("UPDATE notes SET deletedAt = NULL, updatedAt = :updatedAt WHERE id IN (:noteIds)")
-    suspend fun restoreFromTrashBatch(noteIds: List<Long>, updatedAt: Long)
+    @Transaction
+    suspend fun restoreFromTrashBatch(noteIds: List<Long>, updatedAt: Long) {
+        if (noteIds.isEmpty()) return
+        noteIds.distinct().forEach { noteId ->
+            restoreFromTrash(noteId = noteId, updatedAt = updatedAt)
+        }
+    }
 
-    @Query("DELETE FROM notes WHERE id IN (:noteIds)")
-    suspend fun deleteNotesByIds(noteIds: List<Long>)
+    @Transaction
+    suspend fun deleteNotesByIds(noteIds: List<Long>) {
+        if (noteIds.isEmpty()) return
+        noteIds.distinct().forEach { noteId ->
+            getNote(noteId)?.let { deleteNote(it) }
+        }
+    }
 
     @Query("SELECT id FROM notes WHERE deletedAt IS NOT NULL")
     suspend fun getTrashedNoteIds(): List<Long>
@@ -299,5 +315,10 @@ interface NoteDao {
         noteIds.forEach { noteId ->
             insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
         }
+    }
+
+    @Transaction
+    suspend fun runInTransaction(block: suspend () -> Unit) {
+        block()
     }
 }

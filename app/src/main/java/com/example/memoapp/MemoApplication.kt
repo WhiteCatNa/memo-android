@@ -1,6 +1,7 @@
 package com.example.memoapp
 
 import android.app.Application
+import androidx.room.withTransaction
 import com.example.memoapp.ai.AiMemoService
 import com.example.memoapp.ai.HttpAiMemoService
 import com.example.memoapp.data.AndroidMemoPreferences
@@ -24,6 +25,7 @@ class MemoApplication : Application() {
             reminderScheduler = reminderScheduler,
             imageStorage = imageStorage,
             onDataChanged = { MemoWidgetRefresher.refreshAll(this) },
+            transactionRunner = { block -> database.withTransaction { block() } },
         )
     }
 }

@@ -18,7 +18,7 @@
         android:background="@drawable/widget_accent_pill_bg"
         android:gravity="center"
         android:maxLines="1"
-        android:text="+ 新建"
+        android:text="@string/widget_action_new"
         android:textColor="#FFFFFFFF"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -32,7 +32,7 @@
         android:background="@drawable/widget_pill_bg"
         android:gravity="center"
         android:maxLines="1"
-        android:text="语音"
+        android:text="@string/widget_action_voice"
         android:textColor="#FF6B2846"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -46,7 +46,7 @@
         android:background="@drawable/widget_pill_bg"
         android:gravity="center"
         android:maxLines="1"
-        android:text="识图"
+        android:text="@string/widget_action_vision"
         android:textColor="#FF6B2846"
         android:textSize="12sp"
         android:textStyle="bold" />
@@ -59,7 +59,7 @@
         android:background="@drawable/widget_pill_bg"
         android:gravity="center"
         android:maxLines="1"
-        android:text="白猫AI"
+        android:text="@string/widget_action_ai"
         android:textColor="#FFD45D86"
         android:textSize="12sp"
         android:textStyle="bold" />

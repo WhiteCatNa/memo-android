@@ -2,17 +2,40 @@ package com.example.memoapp.ai
 
 import com.example.memoapp.data.MemoBackupCodec
 import com.example.memoapp.data.NoteWithTodos
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
+import java.io.Reader
+import java.net.ConnectException
+import java.net.HttpRetryException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.ProtocolException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLException
 
 /**
  * 全应用统一 AI 服务接口：涵盖语音转写、语音建备忘录、单篇笔记 AI 助手、
@@ -103,8 +126,20 @@ interface AiMemoService {
 /**
  * 基于标准 `HttpURLConnection` 的零第三方网络库实现：
  * 对接 DeepSeek `/chat/completions` 与 OpenAI 兼容语音转写、多模态识图接口。
+ * 针对幂等非流式请求内置有限次瞬时故障重试（指数退避 + 抖动 + Retry-After 上限保护），
+ * 并将底层 HTTP/网络错误映射为可执行的中文提示（绝不泄露密钥）。
  */
-class HttpAiMemoService : AiMemoService {
+class HttpAiMemoService internal constructor(
+    private val disconnectOnCancel: (HttpURLConnection) -> Unit = Companion::scheduleDisconnectOffThread,
+) : AiMemoService {
+    constructor() : this(Companion::scheduleDisconnectOffThread)
+
+    internal class RetryableHttpException(
+        val statusCode: Int,
+        val retryAfterHeader: String?,
+        message: String,
+    ) : IllegalStateException(message)
+
     override suspend fun testDeepSeekConnection(settings: AiSettings): AiConnectionTestResult =
         withContext(Dispatchers.IO) {
             check(settings.isDeepSeekConfigured) { "请先填写 DeepSeek API Key" }
@@ -140,40 +175,49 @@ class HttpAiMemoService : AiMemoService {
             baseUrl = settings.sttBaseUrl,
             suffix = "/audio/transcriptions",
         )
-        val boundary = "----MemoBoundary${UUID.randomUUID().toString().replace("-", "")}"
-        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = READ_TIMEOUT_MS
-            doInput = true
-            doOutput = true
-            useCaches = false
-            setRequestProperty("Authorization", "Bearer ${settings.sttApiKey.trim()}")
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-        }
-
-        withCancellableConnection(connection) {
-            DataOutputStream(connection.outputStream).use { out ->
-                writeFormField(out, boundary, "model", settings.sttModel.trim())
-                writeFormField(out, boundary, "language", "zh")
-                writeFilePart(
-                    out = out,
-                    boundary = boundary,
-                    fieldName = "file",
-                    fileName = "voice.m4a",
-                    contentType = "audio/mp4",
-                    file = audioFile,
-                )
-                out.writeBytes("--$boundary--\r\n")
-                out.flush()
+        val cleanApiKey = sanitizeAndValidateApiKey(settings.sttApiKey)
+        executeWithRetry(serviceName = "语音转写", secretKey = cleanApiKey) {
+            val boundary = "----MemoBoundary${UUID.randomUUID().toString().replace("-", "")}"
+            val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                doInput = true
+                doOutput = true
+                useCaches = false
+                setChunkedStreamingMode(AUDIO_UPLOAD_CHUNK_BYTES)
+                setRequestProperty("Authorization", "Bearer $cleanApiKey")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
             }
 
-            val code = connection.responseCode
-            val body = readResponseBody(connection, code)
-            if (code !in 200..299) {
-                throw IllegalStateException(formatHttpError("语音转写", code, body))
+            withCancellableConnection(connection) {
+                DataOutputStream(connection.outputStream).use { out ->
+                    writeFormField(out, boundary, "model", settings.sttModel.trim())
+                    writeFormField(out, boundary, "language", "zh")
+                    writeFilePart(
+                        out = out,
+                        boundary = boundary,
+                        fieldName = "file",
+                        fileName = "voice.m4a",
+                        contentType = "audio/mp4",
+                        file = audioFile,
+                    )
+                    out.writeBytes("--$boundary--\r\n")
+                    out.flush()
+                }
+
+                val code = connection.responseCode
+                val body = readResponseBody(connection, code)
+                if (code !in 200..299) {
+                    val errorMsg = formatHttpError("语音转写", code, body, cleanApiKey)
+                    if (isRetryableHttpStatus(code)) {
+                        throw RetryableHttpException(code, connection.getHeaderField("Retry-After"), errorMsg)
+                    }
+                    throw IllegalStateException(errorMsg)
+                }
+                DeepSeekPromptAndParser.extractTranscriptionText(body)
             }
-            DeepSeekPromptAndParser.extractTranscriptionText(body)
         }
     }
 
@@ -467,34 +511,48 @@ class HttpAiMemoService : AiMemoService {
         endpoint: String,
         apiKey: String,
         acceptHeader: String? = null,
-    ): HttpURLConnection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = CONNECT_TIMEOUT_MS
-        readTimeout = READ_TIMEOUT_MS
-        doInput = true
-        doOutput = true
-        useCaches = false
-        setRequestProperty("Authorization", "Bearer $apiKey")
-        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        if (acceptHeader != null) {
-            setRequestProperty("Accept", acceptHeader)
+    ): HttpURLConnection {
+        val cleanApiKey = sanitizeAndValidateApiKey(apiKey)
+        return (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            instanceFollowRedirects = false
+            doInput = true
+            doOutput = true
+            useCaches = false
+            setRequestProperty("Authorization", "Bearer $cleanApiKey")
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            if (acceptHeader != null) {
+                setRequestProperty("Accept", acceptHeader)
+            }
         }
     }
 
     private suspend fun <T> withCancellableConnection(
         connection: HttpURLConnection,
         block: suspend (HttpURLConnection) -> T,
-    ): T {
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
-            runCatching { connection.disconnect() }
+    ): T = coroutineScope {
+        val finished = AtomicBoolean(false)
+        val cancelWatcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) {
+                    disconnectOnCancel(connection)
+                }
+            }
         }
-        return try {
-            block(connection)
+        try {
+            val result = block(connection)
+            finished.set(true)
+            result
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             throw e
         } finally {
-            cancelHandle?.dispose()
+            finished.set(true)
+            cancelWatcher.cancel()
             runCatching { connection.disconnect() }
         }
     }
@@ -505,18 +563,25 @@ class HttpAiMemoService : AiMemoService {
         requestJson: String,
         serviceName: String,
     ): String {
-        val connection = openChatPostConnection(endpoint, apiKey)
-        return withCancellableConnection(connection) {
-            connection.outputStream.use { out ->
-                out.write(requestJson.toByteArray(Charsets.UTF_8))
-                out.flush()
+        val cleanApiKey = sanitizeAndValidateApiKey(apiKey)
+        return executeWithRetry(serviceName = serviceName, secretKey = cleanApiKey) {
+            val connection = openChatPostConnection(endpoint, cleanApiKey)
+            withCancellableConnection(connection) {
+                connection.outputStream.use { out ->
+                    out.write(requestJson.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                val code = connection.responseCode
+                val body = readResponseBody(connection, code)
+                if (code !in 200..299) {
+                    val errorMsg = formatHttpError(serviceName, code, body, cleanApiKey)
+                    if (isRetryableHttpStatus(code)) {
+                        throw RetryableHttpException(code, connection.getHeaderField("Retry-After"), errorMsg)
+                    }
+                    throw IllegalStateException(errorMsg)
+                }
+                body
             }
-            val code = connection.responseCode
-            val body = readResponseBody(connection, code)
-            if (code !in 200..299) {
-                throw IllegalStateException(formatHttpError(serviceName, code, body))
-            }
-            body
         }
     }
 
@@ -527,25 +592,131 @@ class HttpAiMemoService : AiMemoService {
         serviceName: String,
         onDelta: (SseDelta) -> Unit,
     ) {
-        val connection = openChatPostConnection(endpoint, apiKey, acceptHeader = "text/event-stream")
-        withCancellableConnection(connection) {
-            connection.outputStream.use { out ->
-                out.write(requestJson.toByteArray(Charsets.UTF_8))
-                out.flush()
-            }
-            val code = connection.responseCode
-            if (code !in 200..299) {
-                val body = readResponseBody(connection, code)
-                throw IllegalStateException(formatHttpError(serviceName, code, body))
-            }
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val line = reader.readLine() ?: break
-                    val parsed = DeepSeekPromptAndParser.parseSseLine(line) ?: continue
-                    if (parsed.isDone) break
-                    onDelta(parsed)
+        val cleanApiKey = sanitizeAndValidateApiKey(apiKey)
+        val connection = openSseStreamConnectionWithRetry(
+            endpoint = endpoint,
+            cleanApiKey = cleanApiKey,
+            requestJson = requestJson,
+            serviceName = serviceName,
+        )
+        try {
+            withCancellableConnection(connection) {
+                connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                    val coroutineCtx = currentCoroutineContext()
+                    consumeSseStream(
+                        reader = reader,
+                        onCheckActive = { coroutineCtx.ensureActive() },
+                        onDelta = onDelta,
+                    )
                 }
+            }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (io: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw wrapNetworkException(serviceName, io, cleanApiKey)
+        } catch (e: IllegalStateException) {
+            val rawMessage = e.message.orEmpty()
+            val sanitized = sanitizeErrorText(rawMessage, cleanApiKey)
+            if (sanitized != rawMessage || hasSensitiveMessageInChain(e, cleanApiKey)) {
+                throw IllegalStateException(sanitized)
+            }
+            throw e
+        }
+    }
+
+    internal suspend fun openSseStreamConnectionWithRetry(
+        endpoint: String,
+        cleanApiKey: String,
+        requestJson: String,
+        serviceName: String,
+        maxRetries: Int = MAX_TRANSIENT_RETRIES,
+        baseDelayMs: Long = BASE_RETRY_DELAY_MS,
+    ): HttpURLConnection = executeWithRetry(
+        serviceName = serviceName,
+        secretKey = cleanApiKey,
+        maxRetries = maxRetries,
+        baseDelayMs = baseDelayMs,
+    ) {
+        val connection = openChatPostConnection(endpoint, cleanApiKey, acceptHeader = "text/event-stream")
+        var keepConnectionOpen = false
+        coroutineScope {
+            val finishedOrHandedOff = AtomicBoolean(false)
+            val cancelWatcher = launch(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!finishedOrHandedOff.get()) {
+                        disconnectOnCancel(connection)
+                    }
+                }
+            }
+            try {
+                connection.outputStream.use { out ->
+                    out.write(requestJson.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                }
+                val code = connection.responseCode
+                if (code !in 200..299) {
+                    val body = readResponseBody(connection, code)
+                    val errorMsg = formatHttpError(serviceName, code, body, cleanApiKey)
+                    if (isRetryableHttpStatus(code)) {
+                        throw RetryableHttpException(code, connection.getHeaderField("Retry-After"), errorMsg)
+                    }
+                    throw IllegalStateException(errorMsg)
+                }
+                currentCoroutineContext().ensureActive()
+                keepConnectionOpen = true
+                finishedOrHandedOff.set(true)
+                connection
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            } finally {
+                finishedOrHandedOff.set(true)
+                cancelWatcher.cancel()
+                if (!keepConnectionOpen) {
+                    runCatching { connection.disconnect() }
+                }
+            }
+        }
+    }
+
+    internal suspend fun <T> executeWithRetry(
+        serviceName: String,
+        secretKey: String?,
+        maxRetries: Int = MAX_TRANSIENT_RETRIES,
+        baseDelayMs: Long = BASE_RETRY_DELAY_MS,
+        block: suspend () -> T,
+    ): T {
+        var attempt = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            try {
+                return block()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (retryable: RetryableHttpException) {
+                if (attempt >= maxRetries) {
+                    val safeMessage = sanitizeErrorText(retryable.message.orEmpty(), secretKey)
+                        .ifEmpty { "$serviceName 请求失败，请稍后重试" }
+                    throw IllegalStateException(safeMessage)
+                }
+                val waitMs = if (retryable.statusCode == 429) {
+                    parseRetryAfterMillis(retryable.retryAfterHeader)
+                        ?: computeBackoffDelayMillis(attempt, baseDelayMs)
+                } else {
+                    computeBackoffDelayMillis(attempt, baseDelayMs)
+                }
+                delay(waitMs)
+                attempt++
+            } catch (io: IOException) {
+                currentCoroutineContext().ensureActive()
+                if (!isTransientIoException(io) || attempt >= maxRetries) {
+                    throw wrapNetworkException(serviceName, io, secretKey)
+                }
+                delay(computeBackoffDelayMillis(attempt, baseDelayMs))
+                attempt++
             }
         }
     }
@@ -608,26 +779,12 @@ class HttpAiMemoService : AiMemoService {
     }
 
     private fun readResponseBody(connection: HttpURLConnection, code: Int): String {
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        return stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-    }
-
-    private fun formatHttpError(serviceName: String, code: Int, body: String): String {
-        val apiMessage = runCatching {
-            val map = MemoBackupCodec.parseJsonValue(body) as? Map<*, *>
-            val errorMap = map?.get("error") as? Map<*, *>
-            (errorMap?.get("message") as? String ?: map?.get("message") as? String)?.trim()
-        }.getOrNull().orEmpty()
-
-        val hint = when (code) {
-            401, 403 -> "$serviceName API Key 无效或无权限（HTTP $code）"
-            402 -> "$serviceName 账户余额不足（HTTP 402）"
-            404 -> "$serviceName 接口路径不存在，请检查 Base URL（HTTP 404）"
-            429 -> "$serviceName 请求过于频繁，请稍后重试（HTTP 429）"
-            in 500..599 -> "$serviceName 服务暂时不可用（HTTP $code）"
-            else -> "$serviceName 请求失败（HTTP $code）"
+        val declaredLength = connection.contentLengthLong
+        if (declaredLength > MAX_RESPONSE_BODY_BYTES) {
+            throw IllegalStateException("AI 接口响应体超过 ${MAX_RESPONSE_BODY_BYTES / (1024 * 1024)}MB 安全上限")
         }
-        return if (apiMessage.isNotEmpty()) "$hint：$apiMessage" else hint
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        return stream?.use { readBoundedUtf8(it, MAX_RESPONSE_BODY_BYTES) }.orEmpty()
     }
 
     companion object {
@@ -635,5 +792,245 @@ class HttpAiMemoService : AiMemoService {
         private const val READ_TIMEOUT_MS = 60_000
         private const val MAX_AUDIO_FILE_BYTES = 25L * 1024L * 1024L
         private const val MAX_VISION_IMAGE_BYTES = 10 * 1024 * 1024
+        private const val MAX_TRANSIENT_RETRIES = 2
+        private const val BASE_RETRY_DELAY_MS = 600L
+        private const val MIN_RETRY_DELAY_MS = 250L
+        private const val MAX_RETRY_AFTER_MS = 10_000L
+
+        private val bearerSecretRegex = Regex("Bearer\\s+[^\\s,;\"']+", RegexOption.IGNORE_CASE)
+        private val skSecretRegex = Regex("\\bsk-[A-Za-z0-9_-]{6,}\\b")
+
+        internal const val AUDIO_UPLOAD_CHUNK_BYTES = 64 * 1024
+        internal const val MAX_RESPONSE_BODY_BYTES = 10 * 1024 * 1024
+        internal const val MAX_SSE_LINE_CHARS = 512 * 1024
+        internal const val MAX_SSE_TOTAL_CHARS = 10 * 1024 * 1024
+        internal const val MAX_SSE_BUFFER_CHARS = 2 * 1024 * 1024
+
+        internal fun sanitizeAndValidateApiKey(rawKey: String): String {
+            val trimmed = rawKey.trim()
+            require(trimmed.isNotEmpty()) { "API Key 不能为空" }
+            require(trimmed.all { ch -> ch.code in 0x21..0x7E }) {
+                "API Key 包含空格、换行或非 ASCII 字符，请检查设置"
+            }
+            return trimmed
+        }
+
+        internal fun isRetryableHttpStatus(code: Int): Boolean =
+            code == 429 || code == 502 || code == 503 || code == 504
+
+        internal fun isTransientIoException(error: IOException): Boolean =
+            error !is FileNotFoundException &&
+                error !is MalformedURLException &&
+                error !is ProtocolException &&
+                error !is HttpRetryException
+
+        internal fun parseRetryAfterMillis(
+            headerValue: String?,
+            nowMillis: Long = System.currentTimeMillis(),
+        ): Long? {
+            val clean = headerValue?.trim().orEmpty()
+            if (clean.isEmpty()) return null
+            clean.toLongOrNull()?.let { seconds ->
+                return (seconds.coerceAtLeast(0L) * 1_000L)
+                    .coerceIn(MIN_RETRY_DELAY_MS, MAX_RETRY_AFTER_MS)
+            }
+            val parsedEpochMillis = runCatching {
+                ZonedDateTime.parse(clean, DateTimeFormatter.RFC_1123_DATE_TIME)
+                    .toInstant()
+                    .toEpochMilli()
+            }.getOrNull() ?: return null
+            return (parsedEpochMillis - nowMillis)
+                .coerceIn(MIN_RETRY_DELAY_MS, MAX_RETRY_AFTER_MS)
+        }
+
+        internal fun computeBackoffDelayMillis(
+            attempt: Int,
+            baseDelayMs: Long = BASE_RETRY_DELAY_MS,
+        ): Long {
+            val expDelay = baseDelayMs * (1L shl attempt.coerceIn(0, 4))
+            val jitterBound = (baseDelayMs / 2L).coerceAtLeast(1L) + 1L
+            val jitter = ThreadLocalRandom.current().nextLong(0L, jitterBound)
+            return (expDelay + jitter).coerceAtMost(MAX_RETRY_AFTER_MS)
+        }
+
+        internal fun sanitizeErrorText(raw: String, secretKey: String? = null): String {
+            var sanitized = raw.trim()
+            if (sanitized.isEmpty()) return ""
+            val cleanSecret = secretKey?.trim().orEmpty()
+            if (cleanSecret.length >= 4) {
+                sanitized = sanitized.replace(cleanSecret, "***")
+            }
+            sanitized = sanitized
+                .replace(bearerSecretRegex, "Bearer ***")
+                .replace(skSecretRegex, "sk-***")
+            return sanitized
+        }
+
+        private fun hasSensitiveMessageInChain(error: Throwable, secretKey: String?): Boolean {
+            val visited = mutableSetOf<Throwable>()
+            val queue = ArrayDeque<Throwable>()
+            queue.add(error)
+            var inspected = 0
+            while (queue.isNotEmpty() && inspected < 32) {
+                val current = queue.removeFirst()
+                if (!visited.add(current)) continue
+                inspected++
+                val msg = current.message.orEmpty()
+                if (msg.isNotEmpty() && sanitizeErrorText(msg, secretKey) != msg.trim()) {
+                    return true
+                }
+                current.cause?.let { queue.add(it) }
+                current.suppressedExceptions.forEach { queue.add(it) }
+            }
+            return false
+        }
+
+        internal fun formatHttpError(
+            serviceName: String,
+            code: Int,
+            body: String,
+            secretKey: String? = null,
+        ): String {
+            val rawApiMessage = runCatching {
+                val map = MemoBackupCodec.parseJsonValue(body) as? Map<*, *>
+                val errorMap = map?.get("error") as? Map<*, *>
+                (errorMap?.get("message") as? String ?: map?.get("message") as? String)?.trim()
+            }.getOrNull().orEmpty()
+            val apiMessage = sanitizeErrorText(rawApiMessage, secretKey).take(160)
+
+            val hint = when (code) {
+                in 300..399 -> "$serviceName 接口返回重定向（HTTP $code），出于安全策略已拦截，请在 AI 设置中直接填写最终 HTTPS 接口地址"
+                400 -> "$serviceName 请求参数异常，请检查模型名称或输入内容（HTTP 400）"
+                401 -> "$serviceName API Key 无效或已失效，请前往 AI 设置检查密钥（HTTP 401）"
+                402 -> "$serviceName 账户余额不足，请检查服务商账户配额（HTTP 402）"
+                403 -> "$serviceName 无权限访问该接口或模型，请检查 API Key 权限（HTTP 403）"
+                404 -> "$serviceName 接口路径或模型不存在，请检查 Base URL 与模型配置（HTTP 404）"
+                429 -> "$serviceName 请求频繁，请稍后重试（HTTP 429）"
+                502, 503, 504 -> "$serviceName 服务网关暂时不可用，请稍后重试（HTTP $code）"
+                in 500..599 -> "$serviceName 服务暂时不可用，请稍后重试（HTTP $code）"
+                else -> "$serviceName 请求失败（HTTP $code）"
+            }
+            return if (apiMessage.isNotEmpty()) "$hint：$apiMessage" else hint
+        }
+
+        internal fun wrapNetworkException(
+            serviceName: String,
+            error: IOException,
+            secretKey: String? = null,
+        ): IllegalStateException {
+            val guidance = when (error) {
+                is SocketTimeoutException -> "$serviceName 网络超时，可点击重试"
+                is UnknownHostException -> "无法连接 $serviceName 服务器，请检查网络或 Base URL 设置"
+                is ConnectException -> "连接 $serviceName 服务器失败，请检查网络或代理设置后重试"
+                is SSLException -> "$serviceName 安全连接失败，请检查系统时间或接口地址"
+                else -> {
+                    val detail = sanitizeErrorText(error.message.orEmpty(), secretKey).take(80)
+                    if (detail.isNotEmpty() && !detail.contains("Bearer", ignoreCase = true)) {
+                        "$serviceName 网络连接中断，可点击重试（$detail）"
+                    } else {
+                        "$serviceName 网络连接中断，可点击重试"
+                    }
+                }
+            }
+            return IllegalStateException(guidance)
+        }
+
+        internal fun readBoundedUtf8(
+            stream: InputStream,
+            maxBytes: Int = MAX_RESPONSE_BODY_BYTES,
+        ): String {
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            val out = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    val limitDesc = if (maxBytes >= 1024 * 1024) {
+                        "${maxBytes / (1024 * 1024)}MB"
+                    } else {
+                        "${maxBytes}B"
+                    }
+                    throw IllegalStateException("AI 接口响应体超过 $limitDesc 安全上限")
+                }
+                out.write(buffer, 0, read)
+            }
+            return String(out.toByteArray(), Charsets.UTF_8)
+        }
+
+        internal fun readLineBounded(
+            reader: Reader,
+            maxLineChars: Int = MAX_SSE_LINE_CHARS,
+        ): String? {
+            val line = StringBuilder()
+            var sawAny = false
+            while (true) {
+                val chInt = reader.read()
+                if (chInt == -1) {
+                    return if (sawAny) line.toString() else null
+                }
+                sawAny = true
+                val ch = chInt.toChar()
+                if (ch == '\n') {
+                    return line.toString()
+                }
+                if (ch == '\r') {
+                    if (reader.markSupported()) {
+                        reader.mark(1)
+                        val next = reader.read()
+                        if (next != '\n'.code && next != -1) {
+                            reader.reset()
+                        }
+                    }
+                    return line.toString()
+                }
+                if (line.length >= maxLineChars) {
+                    throw IllegalStateException("AI 流式单行响应超过安全上限")
+                }
+                line.append(ch)
+            }
+        }
+
+        internal const val DISCONNECT_THREAD_NAME_PREFIX = "ai-http-disconnect"
+
+        private val disconnectExecutor: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
+            Thread(runnable, "$DISCONNECT_THREAD_NAME_PREFIX-worker").apply { isDaemon = true }
+        }
+
+        internal fun scheduleDisconnectOffThread(connection: HttpURLConnection) {
+            runCatching {
+                disconnectExecutor.execute {
+                    runCatching { connection.disconnect() }
+                }
+            }
+        }
+
+        internal fun consumeSseStream(
+            reader: Reader,
+            maxLineChars: Int = MAX_SSE_LINE_CHARS,
+            maxTotalChars: Int = MAX_SSE_TOTAL_CHARS,
+            maxContentChars: Int = MAX_SSE_BUFFER_CHARS,
+            onCheckActive: () -> Unit = {},
+            onDelta: (SseDelta) -> Unit,
+        ) {
+            var totalReadChars = 0L
+            var totalContentChars = 0L
+            while (true) {
+                onCheckActive()
+                val line = readLineBounded(reader, maxLineChars) ?: break
+                totalReadChars += line.length + 1
+                if (totalReadChars > maxTotalChars) {
+                    throw IllegalStateException("AI 流式响应总体积超过安全上限")
+                }
+                val parsed = DeepSeekPromptAndParser.parseSseLine(line) ?: continue
+                if (parsed.isDone) break
+                totalContentChars += parsed.contentDelta.length
+                if (totalContentChars > maxContentChars) {
+                    throw IllegalStateException("AI 流式返回内容超过安全上限")
+                }
+                onDelta(parsed)
+            }
+        }
     }
 }

@@ -9,4 +9,12 @@
     <string name="shortcut_ai_workspace_long">打开全局 AI 对话与操作</string>
     <string name="widget_overview_description">在桌面查看待提醒与未完成待办，支持直接勾选完成</string>
     <string name="widget_quick_capture_description">一键新建笔记、语音速记、拍照识图或唤起全局 AI</string>
+    <string name="widget_overview_title">白猫手帐 · 今日待办与提醒</string>
+    <string name="widget_quick_capture_label">白猫手帐 · 一键速记</string>
+    <string name="widget_action_voice">语音</string>
+    <string name="widget_action_new">+ 新建</string>
+    <string name="widget_action_vision">识图</string>
+    <string name="widget_action_ai">白猫AI</string>
+    <string name="widget_overview_empty">暂无待办或提醒，点右上角快速记一笔</string>
+    <string name="widget_todo_unchecked">○</string>
 </resources>

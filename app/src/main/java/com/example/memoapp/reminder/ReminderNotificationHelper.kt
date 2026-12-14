@@ -16,6 +16,8 @@ import com.example.memoapp.R
 import com.example.memoapp.data.AppDatabase
 import com.example.memoapp.data.ReminderRepeatRule
 import com.example.memoapp.widget.MemoWidgetRefresher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 统一提醒触发、通知投递与重复提醒自动顺延工具（供 AlarmReceiver 与 WorkManager 共用）。
@@ -24,49 +26,55 @@ object ReminderNotificationHelper {
     private const val CHANNEL_ID = "memo_reminders_v2"
     private const val SNOOZE_REQ_OFFSET = 100_000
     private const val DONE_REQ_OFFSET = 200_000
+    private val fireMutex = Mutex()
 
     suspend fun fireReminderIfDue(context: Context, noteId: Long) {
         val appContext = context.applicationContext
-        val dao = AppDatabase.getInstance(appContext).noteDao()
-        val note = dao.getNote(noteId)
-        val now = System.currentTimeMillis()
-        when (ReminderTriggerEvaluator.evaluate(note, now)) {
-            ReminderTriggerDecision.Skip -> Unit
-            ReminderTriggerDecision.Reschedule -> {
-                if (note != null) {
-                    AndroidReminderScheduler(appContext).schedule(note)
+        fireMutex.withLock {
+            val dao = AppDatabase.getInstance(appContext).noteDao()
+            val note = dao.getNote(noteId)
+            val now = System.currentTimeMillis()
+            when (ReminderTriggerEvaluator.evaluate(note, now)) {
+                ReminderTriggerDecision.Skip -> Unit
+                ReminderTriggerDecision.Reschedule -> {
+                    if (note != null) {
+                        AndroidReminderScheduler(appContext).schedule(note)
+                    }
                 }
-            }
-            ReminderTriggerDecision.Fire -> {
-                val target = requireNotNull(note)
-                val repeatRule = target.repeatRule
-                showNotification(
-                    context = appContext,
-                    noteId = target.id,
-                    title = target.title.ifBlank { "无标题备忘录" },
-                    body = target.body,
-                    repeatRule = repeatRule,
-                )
-                if (repeatRule != ReminderRepeatRule.NONE && target.reminderAt != null) {
-                    val nextAt = repeatRule.nextOccurrenceMillis(target.reminderAt, now)
-                    if (nextAt != null) {
-                        dao.updateReminderWithRepeat(
-                            noteId = target.id,
-                            reminderAt = nextAt,
-                            reminderDone = false,
-                            reminderRepeat = repeatRule.name,
-                            updatedAt = now,
-                        )
-                        AndroidReminderScheduler(appContext).schedule(
-                            target.copy(reminderAt = nextAt, reminderDone = false),
-                        )
+                ReminderTriggerDecision.Fire -> {
+                    val target = requireNotNull(note)
+                    val repeatRule = target.repeatRule
+                    val scheduler = AndroidReminderScheduler(appContext)
+                    if (repeatRule != ReminderRepeatRule.NONE && target.reminderAt != null) {
+                        val nextAt = repeatRule.nextOccurrenceMillis(target.reminderAt, now)
+                        if (nextAt != null) {
+                            dao.updateReminderWithRepeat(
+                                noteId = target.id,
+                                reminderAt = nextAt,
+                                reminderDone = false,
+                                reminderRepeat = repeatRule.name,
+                                updatedAt = now,
+                            )
+                            scheduler.schedule(
+                                target.copy(reminderAt = nextAt, reminderDone = false),
+                            )
+                        } else {
+                            dao.updateReminderDone(target.id, true)
+                            scheduler.cancel(target.id)
+                        }
                     } else {
                         dao.updateReminderDone(target.id, true)
+                        scheduler.cancel(target.id)
                     }
-                } else {
-                    dao.updateReminderDone(target.id, true)
+                    showNotification(
+                        context = appContext,
+                        noteId = target.id,
+                        title = target.title.ifBlank { "无标题备忘录" },
+                        body = target.body,
+                        repeatRule = repeatRule,
+                    )
+                    MemoWidgetRefresher.refreshAll(appContext)
                 }
-                MemoWidgetRefresher.refreshAll(appContext)
             }
         }
     }
@@ -148,7 +156,9 @@ object ReminderNotificationHelper {
             .addAction(0, "标记已完成", donePending)
             .build()
 
-        manager.notify(noteId.toInt(), notification)
+        runCatching {
+            manager.notify(noteId.toInt(), notification)
+        }
     }
 
     fun cancelNotification(context: Context, noteId: Long) {

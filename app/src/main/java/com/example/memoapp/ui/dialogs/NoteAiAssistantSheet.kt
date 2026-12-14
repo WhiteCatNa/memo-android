@@ -103,6 +103,7 @@ fun NoteAiAssistantSheet(
     var runningLabel by remember { mutableStateOf("") }
     var runningAction by remember { mutableStateOf<NoteAiAction?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var activeRequestToken by remember { mutableStateOf<Any?>(null) }
     var streamingText by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -115,15 +116,38 @@ fun NoteAiAssistantSheet(
     var selectedTodoIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var activeTagsResult by remember { mutableStateOf<List<String>>(emptyList()) }
 
+    fun clearResultState() {
+        activeResult = null
+        editableTextResult = ""
+        editableTitleResult = ""
+        selectedTodoIndices = emptySet()
+        activeTagsResult = emptyList()
+    }
+
+    fun isFreeTextAction(action: NoteAiAction): Boolean = when (action) {
+        NoteAiAction.POLISH,
+        NoteAiAction.SUMMARIZE,
+        NoteAiAction.EXPAND,
+        NoteAiAction.CUSTOM -> true
+        NoteAiAction.EXTRACT_TODOS,
+        NoteAiAction.SUGGEST_TITLE,
+        NoteAiAction.SUGGEST_TAGS,
+        NoteAiAction.EXTRACT_REMINDER -> false
+    }
+
     DisposableEffect(Unit) {
         onDispose {
+            activeRequestToken = null
             activeJob?.cancel()
         }
     }
 
     fun executeAction(action: NoteAiAction, prompt: String = "") {
         errorMessage = null
+        clearResultState()
         activeJob?.cancel()
+        val requestToken = Any()
+        activeRequestToken = requestToken
         isRunning = true
         isOcrResult = false
         runningLabel = action.label
@@ -134,24 +158,32 @@ fun NoteAiAssistantSheet(
             action,
             prompt,
             { partial, thinking ->
-                streamingText = partial
-                isThinking = thinking
+                if (activeRequestToken === requestToken) {
+                    streamingText = partial
+                    isThinking = thinking
+                }
             },
             { result ->
-                activeJob = null
-                isRunning = false
-                isThinking = false
-                activeResult = result
-                editableTextResult = result.text
-                editableTitleResult = result.suggestedTitle.orEmpty()
-                selectedTodoIndices = result.suggestedTodos.indices.toSet()
-                activeTagsResult = result.suggestedTags
+                if (activeRequestToken === requestToken) {
+                    activeRequestToken = null
+                    activeJob = null
+                    isRunning = false
+                    isThinking = false
+                    activeResult = result
+                    editableTextResult = result.text
+                    editableTitleResult = result.suggestedTitle.orEmpty()
+                    selectedTodoIndices = result.suggestedTodos.indices.toSet()
+                    activeTagsResult = result.suggestedTags
+                }
             },
             { err ->
-                activeJob = null
-                isRunning = false
-                isThinking = false
-                errorMessage = err.message ?: "${action.label} 失败，请稍后重试"
+                if (activeRequestToken === requestToken) {
+                    activeRequestToken = null
+                    activeJob = null
+                    isRunning = false
+                    isThinking = false
+                    errorMessage = err.message ?: "${action.label} 失败，请稍后重试"
+                }
             },
         )
     }
@@ -162,7 +194,10 @@ fun NoteAiAssistantSheet(
             return
         }
         errorMessage = null
+        clearResultState()
         activeJob?.cancel()
+        val requestToken = Any()
+        activeRequestToken = requestToken
         isRunning = true
         isOcrResult = true
         runningLabel = "图片 AI 识图"
@@ -173,16 +208,22 @@ fun NoteAiAssistantSheet(
             imageUri,
             "",
             { recognized ->
-                activeJob = null
-                isRunning = false
-                val result = NoteAiResult(action = NoteAiAction.CUSTOM, text = recognized)
-                activeResult = result
-                editableTextResult = recognized
+                if (activeRequestToken === requestToken) {
+                    activeRequestToken = null
+                    activeJob = null
+                    isRunning = false
+                    val result = NoteAiResult(action = NoteAiAction.CUSTOM, text = recognized)
+                    activeResult = result
+                    editableTextResult = recognized
+                }
             },
             { err ->
-                activeJob = null
-                isRunning = false
-                errorMessage = err.message ?: "图片识别失败，请检查 Vision 配置"
+                if (activeRequestToken === requestToken) {
+                    activeRequestToken = null
+                    activeJob = null
+                    isRunning = false
+                    errorMessage = err.message ?: "图片识别失败，请检查 Vision 配置"
+                }
             },
         )
     }
@@ -205,7 +246,12 @@ fun NoteAiAssistantSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            activeRequestToken = null
+            activeJob?.cancel()
+            activeJob = null
+            onDismiss()
+        },
         sheetState = sheetState,
         modifier = Modifier.statusBarsPadding(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -252,8 +298,8 @@ fun NoteAiAssistantSheet(
                         .fillMaxWidth()
                         .clickable { onOpenFullCommandSheet() },
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -264,12 +310,12 @@ fun NoteAiAssistantSheet(
                             imageVector = Icons.Outlined.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                         Text(
                             text = "用自然语言直接修改本条（支持改正文/待办/标签/提醒/复制）",
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                 }
@@ -382,7 +428,7 @@ fun NoteAiAssistantSheet(
                             ) {
                                 Text(
                                     text = "图片 ${idx + 1}",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 )
                             }
@@ -436,13 +482,17 @@ fun NoteAiAssistantSheet(
                             }
                             TextButton(
                                 onClick = {
+                                    activeRequestToken = null
                                     activeJob?.cancel()
                                     activeJob = null
                                     isRunning = false
                                     isThinking = false
                                     val currentAction = runningAction
-                                    if (streamingText.isNotBlank() && currentAction != null) {
-                                        val partial = streamingText.trim()
+                                    val partial = streamingText.trim()
+                                    streamingText = ""
+                                    runningAction = null
+                                    clearResultState()
+                                    if (partial.isNotEmpty() && currentAction != null && isFreeTextAction(currentAction)) {
                                         activeResult = NoteAiResult(action = currentAction, text = partial)
                                         editableTextResult = partial
                                     }
@@ -733,7 +783,10 @@ fun NoteAiAssistantSheet(
                 }
 
                 TextButton(
-                    onClick = { activeResult = null },
+                    onClick = {
+                        clearResultState()
+                        isOcrResult = false
+                    },
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 ) {
                     Text("返回选择其他 AI 功能")

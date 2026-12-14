@@ -1,5 +1,6 @@
 package com.example.memoapp.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,12 +36,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
@@ -49,6 +54,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,11 +73,28 @@ fun MarkdownNoteBody(
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     onToggleTask: ((lineIndex: Int) -> Unit)? = null,
+    onHeadingPositioned: ((headingIndex: Int, yInBodyPx: Float) -> Unit)? = null,
 ) {
     val blocks = remember(markdown) { MarkdownParser.parseBlocks(markdown) }
     val inlineCodeBg = MaterialTheme.colorScheme.surfaceContainerLow
     val inlineCodeFg = MaterialTheme.colorScheme.primary
     val linkColor = MaterialTheme.colorScheme.primary
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val safeLinkInteractionListener = remember(uriHandler, context) {
+        LinkInteractionListener { link ->
+            val targetUrl = (link as? LinkAnnotation.Url)?.url?.trim().orEmpty()
+            if (targetUrl.isNotEmpty()) {
+                try {
+                    uriHandler.openUri(targetUrl)
+                } catch (_: Exception) {
+                    runCatching {
+                        Toast.makeText(context, "无法打开链接", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+    }
     // bodyLarge 在标准字号下为 16.sp。
     val fontScale = MaterialTheme.typography.bodyLarge.fontSize.value / 16f
     val baseBodyStyle = if (compact) {
@@ -95,9 +118,11 @@ fun MarkdownNoteBody(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(if (compact) 7.dp else 10.dp),
     ) {
+        var outlineHeadingCounter = 0
         blocks.forEachIndexed { index, block ->
             when (block) {
                 is MarkdownBlock.Heading -> {
+                    val outlineIndex = if (block.level in 1..4 && block.text.isNotBlank()) outlineHeadingCounter++ else -1
                     val headingStyle = when (block.level) {
                         1 -> MaterialTheme.typography.titleLarge.copy(
                             fontSize = (if (compact) 18.sp else 22.sp) * fontScale,
@@ -127,10 +152,21 @@ fun MarkdownNoteBody(
                     InlineMarkdownText(
                         text = block.text,
                         style = headingStyle,
-                        modifier = Modifier.padding(top = if (index == 0) 0.dp else if (compact) 4.dp else 8.dp),
+                        modifier = Modifier
+                            .padding(top = if (index == 0) 0.dp else if (compact) 4.dp else 8.dp)
+                            .then(
+                                if (onHeadingPositioned != null && outlineIndex >= 0) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        onHeadingPositioned(outlineIndex, coords.positionInParent().y)
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
                         inlineCodeBg = inlineCodeBg,
                         inlineCodeFg = inlineCodeFg,
                         linkColor = linkColor,
+                        linkInteractionListener = safeLinkInteractionListener,
                     )
                 }
 
@@ -161,6 +197,7 @@ fun MarkdownNoteBody(
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             linkColor = linkColor,
+                            linkInteractionListener = safeLinkInteractionListener,
                             modifier = Modifier
                                 .weight(1f)
                                 .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 6.dp else 10.dp),
@@ -219,6 +256,7 @@ fun MarkdownNoteBody(
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             linkColor = linkColor,
+                            linkInteractionListener = safeLinkInteractionListener,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -244,6 +282,7 @@ fun MarkdownNoteBody(
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             linkColor = linkColor,
+                            linkInteractionListener = safeLinkInteractionListener,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -269,6 +308,7 @@ fun MarkdownNoteBody(
                             inlineCodeBg = inlineCodeBg,
                             inlineCodeFg = inlineCodeFg,
                             linkColor = linkColor,
+                            linkInteractionListener = safeLinkInteractionListener,
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -293,6 +333,7 @@ fun MarkdownNoteBody(
                         inlineCodeBg = inlineCodeBg,
                         inlineCodeFg = inlineCodeFg,
                         linkColor = linkColor,
+                        linkInteractionListener = safeLinkInteractionListener,
                     )
                 }
             }
@@ -334,12 +375,12 @@ private fun MarkdownCodeBlockCard(
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = if (copied) "已复制" else "复制",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = if (copied) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -376,10 +417,11 @@ private fun InlineMarkdownText(
     inlineCodeBg: Color,
     inlineCodeFg: Color,
     linkColor: Color,
+    linkInteractionListener: LinkInteractionListener,
     modifier: Modifier = Modifier,
 ) {
-    val annotated = remember(text, inlineCodeBg, inlineCodeFg, linkColor) {
-        buildInlineMarkdownString(text, inlineCodeBg, inlineCodeFg, linkColor)
+    val annotated = remember(text, inlineCodeBg, inlineCodeFg, linkColor, linkInteractionListener) {
+        buildInlineMarkdownString(text, inlineCodeBg, inlineCodeFg, linkColor, linkInteractionListener)
     }
     Text(
         text = annotated,
@@ -393,6 +435,7 @@ private fun buildInlineMarkdownString(
     inlineCodeBg: Color,
     inlineCodeFg: Color,
     linkColor: Color,
+    linkInteractionListener: LinkInteractionListener,
 ): AnnotatedString {
     val tokens = MarkdownParser.parseInline(text)
     if (tokens.size == 1 && tokens.first() is InlineToken.Plain) {
@@ -440,6 +483,7 @@ private fun buildInlineMarkdownString(
                                     textDecoration = TextDecoration.Underline,
                                 ),
                             ),
+                            linkInteractionListener = linkInteractionListener,
                         ),
                     ) {
                         append(token.label)

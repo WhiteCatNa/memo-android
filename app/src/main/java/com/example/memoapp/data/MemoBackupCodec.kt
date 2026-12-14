@@ -77,6 +77,7 @@ data class BackupImportResult(
 object MemoBackupCodec {
     const val CURRENT_SCHEMA_VERSION = 3
     const val MAX_BACKUP_BYTES = 20 * 1024 * 1024
+    const val MAX_JSON_DEPTH = 64
 
     fun parseJsonValue(raw: String): Any? = JsonParser(raw).parseRoot()
 
@@ -102,7 +103,13 @@ object MemoBackupCodec {
             appendField(sb, 2, "themeMode"); appendJsonString(sb, app.themeMode); sb.append(",\n")
             appendField(sb, 2, "fontScaleMode"); appendJsonString(sb, app.fontScaleMode); sb.append(",\n")
             appendField(sb, 2, "preset"); appendJsonString(sb, app.preset); sb.append(",\n")
-            appendField(sb, 2, "scrimAlpha"); sb.append(app.scrimAlpha); sb.append(",\n")
+            appendField(sb, 2, "scrimAlpha"); sb.append(
+                if (app.scrimAlpha.isFinite()) {
+                    app.scrimAlpha.coerceIn(BackgroundSettings.MIN_SCRIM_ALPHA, BackgroundSettings.MAX_SCRIM_ALPHA)
+                } else {
+                    BackgroundSettings.DEFAULT_SCRIM_ALPHA
+                },
+            ); sb.append(",\n")
             appendField(sb, 2, "animeAccentEnabled"); sb.append(app.animeAccentEnabled); sb.append(",\n")
             appendField(sb, 2, "customAccentArgb"); sb.append(app.customAccentArgb?.toString() ?: "null"); sb.append(",\n")
             appendField(sb, 2, "customSecondaryArgb"); sb.append(app.customSecondaryArgb?.toString() ?: "null"); sb.append(",\n")
@@ -283,13 +290,13 @@ object MemoBackupCodec {
             BackupNote(
                 title = obj.requireString("title"),
                 body = obj.requireString("body"),
-                isPinned = obj.requireBoolean("isPinned"),
-                isArchived = obj.requireBoolean("isArchived"),
+                isPinned = obj.optionalBoolean("isPinned") ?: false,
+                isArchived = obj.optionalBoolean("isArchived") ?: false,
                 deletedAt = obj.optionalLong("deletedAt"),
                 createdAt = obj.requireLong("createdAt"),
                 updatedAt = obj.requireLong("updatedAt"),
                 reminderAt = obj.optionalLong("reminderAt"),
-                reminderDone = obj.requireBoolean("reminderDone"),
+                reminderDone = obj.optionalBoolean("reminderDone") ?: false,
                 tagNames = tagNames,
                 todos = todos,
                 images = images,
@@ -298,7 +305,8 @@ object MemoBackupCodec {
         }
 
         val appearance = (root["appearance"] as? Map<*, *>)?.let { appObj ->
-            val scrim = (appObj["scrimAlpha"] as? Number)?.toFloat() ?: BackgroundSettings.DEFAULT_SCRIM_ALPHA
+            val rawScrim = (appObj["scrimAlpha"] as? Number)?.toFloat()
+            val scrim = if (rawScrim != null && rawScrim.isFinite()) rawScrim else BackgroundSettings.DEFAULT_SCRIM_ALPHA
             BackupAppearance(
                 themeMode = appObj.optionalString("themeMode") ?: ThemeMode.SYSTEM.name,
                 fontScaleMode = appObj.optionalString("fontScaleMode") ?: FontScaleMode.NORMAL.name,
@@ -387,6 +395,11 @@ object MemoBackupCodec {
         return this[key] as? Boolean ?: throw IllegalArgumentException("备份字段类型错误：$key 应为布尔值")
     }
 
+    private fun Map<*, *>.optionalBoolean(key: String): Boolean? {
+        val value = this[key] ?: return null
+        return value as? Boolean ?: throw IllegalArgumentException("备份字段类型错误：$key 应为布尔值或 null")
+    }
+
     private fun Map<*, *>.requireLong(key: String): Long {
         if (!containsKey(key)) throw IllegalArgumentException("备份缺少必要字段：$key")
         return (this[key] as? Number)?.toLong()
@@ -420,8 +433,12 @@ object MemoBackupCodec {
 
     private class JsonParser(private val input: String) {
         private var pos = 0
+        private var depth = 0
 
         fun parseRoot(): Any? {
+            if (pos < input.length && input[pos] == '\uFEFF') {
+                pos++
+            }
             skipWhitespace()
             if (pos >= input.length) {
                 throw IllegalArgumentException("备份文件内容为空或格式无效")
@@ -452,54 +469,71 @@ object MemoBackupCodec {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            expect('{')
-            skipWhitespace()
-            val map = linkedMapOf<String, Any?>()
-            if (peek('}')) {
-                pos++
-                return map
-            }
-            while (true) {
+            enterContainer()
+            try {
+                expect('{')
                 skipWhitespace()
-                if (!peek('"')) {
-                    throw IllegalArgumentException("JSON 对象键名必须是字符串（位置 $pos）")
+                val map = linkedMapOf<String, Any?>()
+                if (peek('}')) {
+                    pos++
+                    return map
                 }
-                val key = parseString()
-                skipWhitespace()
-                expect(':')
-                val value = parseValue()
-                map[key] = value
-                skipWhitespace()
-                when {
-                    peek(',') -> pos++
-                    peek('}') -> {
-                        pos++
-                        return map
+                while (true) {
+                    skipWhitespace()
+                    if (!peek('"')) {
+                        throw IllegalArgumentException("JSON 对象键名必须是字符串（位置 $pos）")
                     }
-                    else -> throw IllegalArgumentException("JSON 对象缺少 ',' 或 '}'（位置 $pos）")
+                    val key = parseString()
+                    skipWhitespace()
+                    expect(':')
+                    val value = parseValue()
+                    map[key] = value
+                    skipWhitespace()
+                    when {
+                        peek(',') -> pos++
+                        peek('}') -> {
+                            pos++
+                            return map
+                        }
+                        else -> throw IllegalArgumentException("JSON 对象缺少 ',' 或 '}'（位置 $pos）")
+                    }
                 }
+            } finally {
+                depth--
             }
         }
 
         private fun parseArray(): List<Any?> {
-            expect('[')
-            skipWhitespace()
-            val list = mutableListOf<Any?>()
-            if (peek(']')) {
-                pos++
-                return list
-            }
-            while (true) {
-                list += parseValue()
+            enterContainer()
+            try {
+                expect('[')
                 skipWhitespace()
-                when {
-                    peek(',') -> pos++
-                    peek(']') -> {
-                        pos++
-                        return list
-                    }
-                    else -> throw IllegalArgumentException("JSON 数组缺少 ',' 或 ']'（位置 $pos）")
+                val list = mutableListOf<Any?>()
+                if (peek(']')) {
+                    pos++
+                    return list
                 }
+                while (true) {
+                    list += parseValue()
+                    skipWhitespace()
+                    when {
+                        peek(',') -> pos++
+                        peek(']') -> {
+                            pos++
+                            return list
+                        }
+                        else -> throw IllegalArgumentException("JSON 数组缺少 ',' 或 ']'（位置 $pos）")
+                    }
+                }
+            } finally {
+                depth--
+            }
+        }
+
+        private fun enterContainer() {
+            depth++
+            if (depth > MAX_JSON_DEPTH) {
+                throw IllegalArgumentException("JSON 嵌套层级超过安全上限（$MAX_JSON_DEPTH）")
             }
         }
 
@@ -583,10 +617,19 @@ object MemoBackupCodec {
 
             val raw = input.substring(start, pos)
             return if (isFloating) {
-                raw.toDoubleOrNull() ?: throw IllegalArgumentException("JSON 浮点数超出范围：$raw")
+                val parsed = raw.toDoubleOrNull()
+                if (parsed == null || !parsed.isFinite()) {
+                    throw IllegalArgumentException("JSON 浮点数超出范围：$raw")
+                }
+                parsed
             } else {
-                raw.toLongOrNull() ?: raw.toDoubleOrNull()
-                    ?: throw IllegalArgumentException("JSON 整数超出范围：$raw")
+                raw.toLongOrNull() ?: run {
+                    val parsed = raw.toDoubleOrNull()
+                    if (parsed == null || !parsed.isFinite()) {
+                        throw IllegalArgumentException("JSON 整数超出范围：$raw")
+                    }
+                    parsed
+                }
             }
         }
 

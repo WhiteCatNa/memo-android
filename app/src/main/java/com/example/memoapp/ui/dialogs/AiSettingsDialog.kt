@@ -50,7 +50,9 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.memoapp.ai.AiConnectionTestResult
 import com.example.memoapp.ai.AiSettings
+import com.example.memoapp.ai.AiSettingsSaveResult
 import com.example.memoapp.ai.AiSpeechSpeaker
+import com.example.memoapp.ai.SecretKeyState
 import com.example.memoapp.ui.components.MemoCompactInputShape
 import com.example.memoapp.ui.components.MemoDialogShape
 import com.example.memoapp.ui.components.MemoInputShape
@@ -64,19 +66,27 @@ fun AiSettingsDialog(
     onDismiss: () -> Unit,
     onSave: (AiSettings) -> Unit,
     onTestConnection: ((AiSettings, (AiConnectionTestResult) -> Unit, (Throwable) -> Unit) -> Job)? = null,
+    onSaveWithResult: ((AiSettings) -> AiSettingsSaveResult)? = null,
+    onRetryReload: (() -> AiSettings)? = null,
 ) {
-    var deepSeekApiKey by remember(initialSettings) { mutableStateOf(initialSettings.deepSeekApiKey) }
-    var deepSeekBaseUrl by remember(initialSettings) { mutableStateOf(initialSettings.deepSeekBaseUrl) }
-    var deepSeekModel by remember(initialSettings) { mutableStateOf(initialSettings.deepSeekModel) }
-    var sttBaseUrl by remember(initialSettings) { mutableStateOf(initialSettings.sttBaseUrl) }
-    var sttApiKey by remember(initialSettings) { mutableStateOf(initialSettings.sttApiKey) }
-    var sttModel by remember(initialSettings) { mutableStateOf(initialSettings.sttModel) }
-    var visionBaseUrl by remember(initialSettings) { mutableStateOf(initialSettings.visionBaseUrl) }
-    var visionApiKey by remember(initialSettings) { mutableStateOf(initialSettings.visionApiKey) }
-    var visionModel by remember(initialSettings) { mutableStateOf(initialSettings.visionModel) }
-    var ttsAutoSpeak by remember(initialSettings) { mutableStateOf(initialSettings.ttsAutoSpeak) }
-    var ttsSpeechRate by remember(initialSettings) { mutableFloatStateOf(initialSettings.ttsSpeechRate) }
-    var aiAutoExecuteActions by remember(initialSettings) { mutableStateOf(initialSettings.aiAutoExecuteActions) }
+    var baseSettings by remember { mutableStateOf(initialSettings) }
+    var deepSeekApiKey by remember { mutableStateOf(initialSettings.deepSeekApiKey) }
+    var deepSeekBaseUrl by remember { mutableStateOf(initialSettings.deepSeekBaseUrl) }
+    var deepSeekModel by remember { mutableStateOf(initialSettings.deepSeekModel) }
+    var sttBaseUrl by remember { mutableStateOf(initialSettings.sttBaseUrl) }
+    var sttApiKey by remember { mutableStateOf(initialSettings.sttApiKey) }
+    var sttModel by remember { mutableStateOf(initialSettings.sttModel) }
+    var visionBaseUrl by remember { mutableStateOf(initialSettings.visionBaseUrl) }
+    var visionApiKey by remember { mutableStateOf(initialSettings.visionApiKey) }
+    var visionModel by remember { mutableStateOf(initialSettings.visionModel) }
+    var ttsAutoSpeak by remember { mutableStateOf(initialSettings.ttsAutoSpeak) }
+    var ttsSpeechRate by remember { mutableFloatStateOf(initialSettings.ttsSpeechRate) }
+    var aiAutoExecuteActions by remember { mutableStateOf(initialSettings.aiAutoExecuteActions) }
+    var clearDeepSeekKey by remember { mutableStateOf(false) }
+    var clearSttKey by remember { mutableStateOf(false) }
+    var clearVisionKey by remember { mutableStateOf(false) }
+    var saveErrorMessage by remember { mutableStateOf<String?>(null) }
+    var keyNoticeMessage by remember { mutableStateOf<String?>(null) }
     var showDeepSeekKey by remember { mutableStateOf(false) }
     var showSttKey by remember { mutableStateOf(false) }
     var showVisionKey by remember { mutableStateOf(false) }
@@ -101,9 +111,14 @@ fun AiSettingsDialog(
         testStatusError = false
     }
 
-    DisposableEffect(initialSettings) {
+    DisposableEffect(Unit) {
         onDispose {
             resetConnectionTest()
+        }
+    }
+
+    DisposableEffect(speaker) {
+        onDispose {
             speaker.shutdown()
         }
     }
@@ -127,7 +142,35 @@ fun AiSettingsDialog(
         ttsAutoSpeak = ttsAutoSpeak,
         ttsSpeechRate = ttsSpeechRate,
         aiAutoExecuteActions = aiAutoExecuteActions,
+        deepSeekKeyState = baseSettings.deepSeekKeyState,
+        sttKeyState = baseSettings.sttKeyState,
+        visionKeyState = baseSettings.visionKeyState,
+        clearDeepSeekKey = clearDeepSeekKey && deepSeekApiKey.isBlank(),
+        clearSttKey = clearSttKey && sttApiKey.isBlank(),
+        clearVisionKey = clearVisionKey && visionApiKey.isBlank(),
     )
+
+    fun submitSave(candidate: AiSettings = buildCurrentSettings()) {
+        resetConnectionTest()
+        speaker.stop()
+        if (onSaveWithResult != null) {
+            val result = onSaveWithResult(candidate)
+            if (result.isSuccess) {
+                saveErrorMessage = null
+                keyNoticeMessage = null
+                onSave(result.savedSettings)
+            } else {
+                baseSettings = baseSettings.copy(
+                    deepSeekKeyState = result.savedSettings.deepSeekKeyState,
+                    sttKeyState = result.savedSettings.sttKeyState,
+                    visionKeyState = result.savedSettings.visionKeyState,
+                )
+                saveErrorMessage = result.warningMessage ?: "保存未完成，请稍后重试"
+            }
+        } else {
+            onSave(candidate)
+        }
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
@@ -143,24 +186,186 @@ fun AiSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                val current = buildCurrentSettings()
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "DeepSeek 对话" to current.isDeepSeekConfigured,
-                        "STT 语音转写" to current.isSttConfigured,
-                        "Vision 识图" to current.isVisionConfigured,
-                    ).forEach { (service, configured) ->
+                saveErrorMessage?.let { errorText ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MemoCompactInputShape,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = errorText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            if (onSaveWithResult != null) {
+                                OutlinedButton(onClick = { submitSave() }) {
+                                    Text("重试保存", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    val current = buildCurrentSettings()
+                    val remainingUnreadableLabels = buildList {
+                        if (baseSettings.deepSeekKeyState == SecretKeyState.UNREADABLE && deepSeekApiKey.isBlank()) {
+                            add("DeepSeek")
+                        }
+                        if (baseSettings.sttKeyState == SecretKeyState.UNREADABLE && sttApiKey.isBlank()) {
+                            add("语音转写")
+                        }
+                        if (baseSettings.visionKeyState == SecretKeyState.UNREADABLE && visionApiKey.isBlank()) {
+                            add("图片识图")
+                        }
+                    }
+                    val hasClearableUnreadableKeys =
+                        (baseSettings.deepSeekKeyState == SecretKeyState.UNREADABLE && deepSeekApiKey.isBlank() && !clearDeepSeekKey) ||
+                            (baseSettings.sttKeyState == SecretKeyState.UNREADABLE && sttApiKey.isBlank() && !clearSttKey) ||
+                            (baseSettings.visionKeyState == SecretKeyState.UNREADABLE && visionApiKey.isBlank() && !clearVisionKey)
+
+                    if (remainingUnreadableLabels.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MemoCompactInputShape,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "本地加密密钥暂时不可读（${remainingUnreadableLabels.joinToString("、")}），旧密文已安全保留。保存其他设置不会清除旧密文。",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (onRetryReload != null) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val reloaded = onRetryReload()
+                                                baseSettings = baseSettings.copy(
+                                                    deepSeekApiKey = reloaded.deepSeekApiKey,
+                                                    sttApiKey = reloaded.sttApiKey,
+                                                    visionApiKey = reloaded.visionApiKey,
+                                                    deepSeekKeyState = reloaded.deepSeekKeyState,
+                                                    sttKeyState = reloaded.sttKeyState,
+                                                    visionKeyState = reloaded.visionKeyState,
+                                                )
+                                                if (deepSeekApiKey.isBlank() && reloaded.deepSeekApiKey.isNotBlank()) {
+                                                    deepSeekApiKey = reloaded.deepSeekApiKey
+                                                    clearDeepSeekKey = false
+                                                    resetConnectionTest()
+                                                } else if (reloaded.deepSeekKeyState != SecretKeyState.UNREADABLE) {
+                                                    clearDeepSeekKey = false
+                                                }
+                                                if (sttApiKey.isBlank() && reloaded.sttApiKey.isNotBlank()) {
+                                                    sttApiKey = reloaded.sttApiKey
+                                                    clearSttKey = false
+                                                } else if (reloaded.sttKeyState != SecretKeyState.UNREADABLE) {
+                                                    clearSttKey = false
+                                                }
+                                                if (visionApiKey.isBlank() && reloaded.visionApiKey.isNotBlank()) {
+                                                    visionApiKey = reloaded.visionApiKey
+                                                    clearVisionKey = false
+                                                } else if (reloaded.visionKeyState != SecretKeyState.UNREADABLE) {
+                                                    clearVisionKey = false
+                                                }
+                                                saveErrorMessage = null
+                                                keyNoticeMessage = if (reloaded.hasUnreadableSecretKeys) {
+                                                    "加密密钥仍暂时不可读，已继续保留原密文，请稍后重试"
+                                                } else {
+                                                    null
+                                                }
+                                            },
+                                        ) {
+                                            Text("重试读取", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    if (hasClearableUnreadableKeys) {
+                                        TextButton(
+                                            onClick = {
+                                                if (baseSettings.deepSeekKeyState == SecretKeyState.UNREADABLE && deepSeekApiKey.isBlank()) {
+                                                    clearDeepSeekKey = true
+                                                }
+                                                if (baseSettings.sttKeyState == SecretKeyState.UNREADABLE && sttApiKey.isBlank()) {
+                                                    clearSttKey = true
+                                                }
+                                                if (baseSettings.visionKeyState == SecretKeyState.UNREADABLE && visionApiKey.isBlank()) {
+                                                    clearVisionKey = true
+                                                }
+                                                saveErrorMessage = null
+                                                keyNoticeMessage = "已标记主动清除不可读的旧密文，点击「保存」生效"
+                                            },
+                                        ) {
+                                            Text(
+                                                text = "主动清除旧密文",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    keyNoticeMessage?.let { notice ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = MemoCompactInputShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = notice,
+                                modifier = Modifier.padding(12.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            Triple(
+                                "DeepSeek 对话",
+                                current.isDeepSeekConfigured,
+                                baseSettings.deepSeekKeyState == SecretKeyState.UNREADABLE && !clearDeepSeekKey && deepSeekApiKey.isBlank(),
+                            ),
+                            Triple(
+                                "STT 语音转写",
+                                current.isSttConfigured,
+                                baseSettings.sttKeyState == SecretKeyState.UNREADABLE && !clearSttKey && sttApiKey.isBlank(),
+                            ),
+                            Triple(
+                                "Vision 识图",
+                                current.isVisionConfigured,
+                                baseSettings.visionKeyState == SecretKeyState.UNREADABLE && !clearVisionKey && visionApiKey.isBlank(),
+                            ),
+                        ).forEach { (service, configured, unreadable) ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text(service, style = MaterialTheme.typography.bodyMedium)
-                            AiBadge(if (configured) "已配置" else "待配置")
+                            AiBadge(
+                                when {
+                                    configured -> "已配置"
+                                    unreadable -> "旧密文不可读"
+                                    else -> "待配置"
+                                },
+                            )
                         }
                     }
                 }
@@ -175,13 +380,26 @@ fun AiSettingsDialog(
                     value = deepSeekApiKey,
                     onValueChange = {
                         deepSeekApiKey = it
+                        if (it.isNotBlank()) clearDeepSeekKey = false
+                        saveErrorMessage = null
+                        if (!clearDeepSeekKey && !clearSttKey && !clearVisionKey) {
+                            keyNoticeMessage = null
+                        }
                         resetConnectionTest()
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = MemoInputShape,
                     label = { Text("DeepSeek API Key") },
-                    placeholder = { Text("sk-...") },
+                    placeholder = {
+                        Text(
+                            if (baseSettings.deepSeekKeyState == SecretKeyState.UNREADABLE && !clearDeepSeekKey) {
+                                "原加密密钥暂时不可读（留空保存将保留原密文）"
+                            } else {
+                                "sk-..."
+                            },
+                        )
+                    },
                     visualTransformation = if (showDeepSeekKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showDeepSeekKey = !showDeepSeekKey }) {
@@ -284,9 +502,9 @@ fun AiSettingsDialog(
                             ).padding(12.dp),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (testStatusError) {
-                                MaterialTheme.colorScheme.error
+                                MaterialTheme.colorScheme.onErrorContainer
                             } else {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.onPrimaryContainer
                             },
                         )
                     }
@@ -322,12 +540,27 @@ fun AiSettingsDialog(
                 }
                 OutlinedTextField(
                     value = sttApiKey,
-                    onValueChange = { sttApiKey = it },
+                    onValueChange = {
+                        sttApiKey = it
+                        if (it.isNotBlank()) clearSttKey = false
+                        saveErrorMessage = null
+                        if (!clearDeepSeekKey && !clearSttKey && !clearVisionKey) {
+                            keyNoticeMessage = null
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = MemoInputShape,
                     label = { Text("STT API Key（可选）") },
-                    placeholder = { Text("sk-...") },
+                    placeholder = {
+                        Text(
+                            if (baseSettings.sttKeyState == SecretKeyState.UNREADABLE && !clearSttKey) {
+                                "原加密密钥暂时不可读（留空保存将保留原密文）"
+                            } else {
+                                "sk-..."
+                            },
+                        )
+                    },
                     visualTransformation = if (showSttKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showSttKey = !showSttKey }) {
@@ -378,6 +611,11 @@ fun AiSettingsDialog(
                                 onClick = {
                                     visionApiKey = deepSeekApiKey
                                     visionBaseUrl = deepSeekBaseUrl.ifBlank { AiSettings.DEFAULT_VISION_BASE_URL }
+                                    clearVisionKey = false
+                                    saveErrorMessage = null
+                                    if (!clearDeepSeekKey && !clearSttKey) {
+                                        keyNoticeMessage = null
+                                    }
                                 },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
                             ) {
@@ -389,6 +627,11 @@ fun AiSettingsDialog(
                                 onClick = {
                                     visionApiKey = sttApiKey
                                     visionBaseUrl = sttBaseUrl.ifBlank { AiSettings.DEFAULT_VISION_BASE_URL }
+                                    clearVisionKey = false
+                                    saveErrorMessage = null
+                                    if (!clearDeepSeekKey && !clearSttKey) {
+                                        keyNoticeMessage = null
+                                    }
                                 },
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
                             ) {
@@ -414,12 +657,27 @@ fun AiSettingsDialog(
                 }
                 OutlinedTextField(
                     value = visionApiKey,
-                    onValueChange = { visionApiKey = it },
+                    onValueChange = {
+                        visionApiKey = it
+                        if (it.isNotBlank()) clearVisionKey = false
+                        saveErrorMessage = null
+                        if (!clearDeepSeekKey && !clearSttKey && !clearVisionKey) {
+                            keyNoticeMessage = null
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     shape = MemoInputShape,
                     label = { Text("Vision API Key（可选）") },
-                    placeholder = { Text("sk-...") },
+                    placeholder = {
+                        Text(
+                            if (baseSettings.visionKeyState == SecretKeyState.UNREADABLE && !clearVisionKey) {
+                                "原加密密钥暂时不可读（留空保存将保留原密文）"
+                            } else {
+                                "sk-..."
+                            },
+                        )
+                    },
                     visualTransformation = if (showVisionKey) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         IconButton(onClick = { showVisionKey = !showVisionKey }) {
@@ -467,7 +725,7 @@ fun AiSettingsDialog(
                         Text("AI 回复后自动朗读", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             text = "全局 AI 对话完成时自动用系统中文语音播报，随时可点击停止",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -485,7 +743,7 @@ fun AiSettingsDialog(
                         Text("自动执行 AI 常规修改", style = MaterialTheme.typography.bodyMedium)
                         Text(
                             text = "对话给出改动计划时自动生效；含永久删除时仍会强制弹出确认",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -531,24 +789,21 @@ fun AiSettingsDialog(
                 speechPreviewError?.let { sErr ->
                     Text(
                         text = sErr,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
 
                 Text(
                     text = "密钥仅保存在本机私有目录，不随备份导出。",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                resetConnectionTest()
-                speaker.stop()
-                onSave(buildCurrentSettings())
-            }) {
+            TextButton(onClick = { submitSave() }) {
                 Text("保存")
             }
         },

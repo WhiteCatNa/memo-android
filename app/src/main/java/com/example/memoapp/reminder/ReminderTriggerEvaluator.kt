@@ -29,4 +29,22 @@ object ReminderTriggerEvaluator {
             ReminderTriggerDecision.Fire
         }
     }
+
+    /**
+     * 评估设备重启、时间/时区变更、应用升级或精确闹钟权限变化时的恢复策略：
+     * - 未来提醒 -> Reschedule 重新注册闹钟与 WorkManager；
+     * - 关机/离线期间已过期的未完成提醒 -> Fire 立即补发通知，并在重复规则下推进到下一未来周期。
+     */
+    fun evaluateBootAction(note: NoteEntity?, nowMillis: Long): ReminderTriggerDecision {
+        if (note == null) return ReminderTriggerDecision.Skip
+        val reminderAt = note.reminderAt ?: return ReminderTriggerDecision.Skip
+        if (note.reminderDone || note.isArchived || note.isTrashed) {
+            return ReminderTriggerDecision.Skip
+        }
+        return if (reminderAt > nowMillis) {
+            ReminderTriggerDecision.Reschedule
+        } else {
+            ReminderTriggerDecision.Fire
+        }
+    }
 }

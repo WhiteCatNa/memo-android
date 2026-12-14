@@ -4,18 +4,67 @@ import com.example.memoapp.ai.AiMemoDraft
 import com.example.memoapp.ai.BatchTagSuggestion
 import com.example.memoapp.ai.WorkspaceActionExecutionResult
 import com.example.memoapp.ai.WorkspaceAiAction
-import com.example.memoapp.ai.WorkspaceAiActionType
 import com.example.memoapp.reminder.ReminderScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 import java.io.OutputStream
+
+/**
+ * 协程安全的异常捕获辅助：透传 [CancellationException] 以维护结构化并发取消语义，仅捕获业务异常。
+ */
+internal inline fun <T> suspendRunCatching(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (t: Throwable) {
+    if (t is CancellationException) throw t
+    Result.failure(t)
+}
+
+/**
+ * AI 草稿落库结果：明确区分「事务未提交失败（抛异常）」与「主记录/待办/标签已提交，但提醒或附原图副作用失败」，
+ * 避免重试副作用时重复新建第二条笔记。
+ */
+data class AiDraftSaveResult(
+    val noteId: Long,
+    val reminderScheduleError: Throwable? = null,
+    val imageAttachError: Throwable? = null,
+) {
+    val hasReminderFailure: Boolean
+        get() = reminderScheduleError != null
+
+    val hasImageAttachFailure: Boolean
+        get() = imageAttachError != null
+
+    val isFullySucceeded: Boolean
+        get() = !hasReminderFailure && !hasImageAttachFailure
+
+    fun formatPartialSuccessMessage(): String = when {
+        hasImageAttachFailure && hasReminderFailure -> "笔记已保存，但原图未附上且提醒设置失败"
+        hasImageAttachFailure -> "笔记已保存，但原图未附上"
+        hasReminderFailure -> "笔记已保存，提醒设置失败"
+        else -> "笔记已保存"
+    }
+}
 
 class MemoRepository(
     private val dao: NoteDao,
     private val reminderScheduler: ReminderScheduler,
     private val imageStorage: NoteImageStorage = NoOpNoteImageStorage,
     private val onDataChanged: () -> Unit = {},
+    private val transactionRunner: suspend (suspend () -> Unit) -> Unit = { block -> dao.runInTransaction(block) },
 ) {
+    private val workspaceAiActionExecutor = WorkspaceAiActionExecutor(
+        dao = dao,
+        reminderScheduler = reminderScheduler,
+        imageStorage = imageStorage,
+        onDataChanged = onDataChanged,
+        transactionRunner = transactionRunner,
+        duplicateInTx = ::duplicateNoteInTx,
+        computeRescheduledNote = ::computeRescheduledReminderNote,
+    )
+
     fun observeNotes(query: String, filter: NoteFilter): Flow<List<NoteWithTags>> =
         dao.observeNotes(
             query = escapeLikeQuery(query),
@@ -38,7 +87,7 @@ class MemoRepository(
 
     suspend fun createNoteWithContent(title: String, body: String): Long {
         val now = System.currentTimeMillis()
-        return dao.insertNote(
+        val id = dao.insertNote(
             NoteEntity(
                 title = title.trim(),
                 body = body,
@@ -46,54 +95,23 @@ class MemoRepository(
                 updatedAt = now,
             ),
         )
+        suspendRunCatching { onDataChanged() }
+        return id
     }
 
     suspend fun createNoteFromTemplate(template: NoteTemplate): Long {
         val now = System.currentTimeMillis()
-        val noteId = dao.insertNote(
-            NoteEntity(
-                title = template.title,
-                body = template.body,
-                createdAt = now,
-                updatedAt = now,
-            ),
-        )
-        template.todos.forEachIndexed { index, text ->
-            dao.insertTodo(
-                TodoItemEntity(
-                    noteId = noteId,
-                    text = text,
-                    isDone = false,
-                    position = index,
+        var createdId = 0L
+        transactionRunner {
+            val noteId = dao.insertNote(
+                NoteEntity(
+                    title = template.title,
+                    body = template.body,
                     createdAt = now,
                     updatedAt = now,
                 ),
             )
-        }
-        return noteId
-    }
-
-    /**
-     * 将 AI 整理后的结构化草稿落库为一条完整备忘录，包含待办清单、复用/新建标签及未来提醒调度。
-     */
-    suspend fun createNoteFromAiDraft(draft: AiMemoDraft): Long {
-        val now = System.currentTimeMillis()
-        val validReminderAt = draft.reminderAt?.takeIf { it > now }
-        val noteEntity = NoteEntity(
-            title = draft.title.trim(),
-            body = draft.body.trim(),
-            createdAt = now,
-            updatedAt = now,
-            reminderAt = validReminderAt,
-            reminderDone = validReminderAt == null,
-        )
-        val noteId = dao.insertNote(noteEntity)
-
-        draft.todos
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .forEachIndexed { index, text ->
+            template.todos.forEachIndexed { index, text ->
                 dao.insertTodo(
                     TodoItemEntity(
                         noteId = noteId,
@@ -105,77 +123,107 @@ class MemoRepository(
                     ),
                 )
             }
-
-        val resolvedTagIds = resolveOrCreateTagIds(draft.tagNames, now)
-        if (resolvedTagIds.isNotEmpty()) {
-            dao.replaceTagsForNote(noteId, resolvedTagIds)
+            createdId = noteId
         }
+        suspendRunCatching { onDataChanged() }
+        return createdId
+    }
 
-        if (validReminderAt != null) {
-            reminderScheduler.schedule(noteEntity.copy(id = noteId))
+    /**
+     * 将 AI 整理后的结构化草稿在单一数据库事务内原子落库为完整备忘录（主记录、待办、复用/新建标签及关联）；
+     * 提醒调度与数据变更通知均严格延迟到事务提交之后执行。若提交后提醒调度失败，返回已落库的 noteId 及错误以便仅重试提醒，
+     * 不会抛出导致上层整笔重试产生重复笔记。
+     */
+    suspend fun createNoteFromAiDraftDetailed(draft: AiMemoDraft): AiDraftSaveResult {
+        val now = System.currentTimeMillis()
+        var createdId = 0L
+        var noteToSchedule: NoteEntity? = null
+        transactionRunner {
+            val (noteId, scheduled) = workspaceAiActionExecutor.createNoteFromAiDraftInTx(
+                draft = draft,
+                now = now,
+            )
+            createdId = noteId
+            noteToSchedule = scheduled
         }
-        onDataChanged()
-        return noteId
+        val scheduledNote = noteToSchedule
+        var reminderError: Throwable? = null
+        if (scheduledNote != null) {
+            suspendRunCatching { reminderScheduler.schedule(scheduledNote) }
+                .onFailure { reminderError = it }
+        }
+        suspendRunCatching { onDataChanged() }
+        return AiDraftSaveResult(
+            noteId = createdId,
+            reminderScheduleError = reminderError,
+        )
+    }
+
+    suspend fun createNoteFromAiDraft(draft: AiMemoDraft): Long =
+        createNoteFromAiDraftDetailed(draft).noteId
+
+    /**
+     * 仅针对已保存的同一条笔记重试提醒调度，绝不新建副本；
+     * 若笔记已删除/归档/移入回收站、提醒已清除或已过期，则返回 false，避免上层误报设置成功。
+     */
+    suspend fun retryScheduleNoteReminder(noteId: Long): Boolean {
+        val note = dao.getNote(noteId) ?: return false
+        val reminderAt = note.reminderAt ?: return false
+        if (note.reminderDone || note.isArchived || note.isTrashed || reminderAt <= System.currentTimeMillis()) {
+            return false
+        }
+        reminderScheduler.schedule(note)
+        return true
     }
 
     /**
      * 为已有备忘录追加 AI 提取出的新待办（大小写不敏感去重），返回实际新增条数。
      */
     suspend fun addTodosToNote(noteId: Long, texts: List<String>): Int {
-        val existing = dao.getTodosForNote(noteId)
-            .map { it.text.trim().lowercase() }
-            .toMutableSet()
-        val toAdd = texts
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && existing.add(it.lowercase()) }
-        if (toAdd.isEmpty()) return 0
-
+        var added = 0
         val now = System.currentTimeMillis()
-        var nextPos = dao.maxTodoPosition(noteId) + 1
-        toAdd.forEach { text ->
-            dao.insertTodo(
-                TodoItemEntity(
-                    noteId = noteId,
-                    text = text,
-                    isDone = false,
-                    position = nextPos++,
-                    createdAt = now,
-                    updatedAt = now,
-                ),
-            )
+        transactionRunner {
+            added = workspaceAiActionExecutor.addTodosToNoteInTx(noteId, texts, now)
         }
-        dao.touchNote(noteId, now)
-        return toAdd.size
+        if (added > 0) {
+            suspendRunCatching { onDataChanged() }
+        }
+        return added
     }
 
     /**
      * 为已有备忘录叠加 AI 推荐标签（保留原有标签并自动复用/创建标签实体），返回新挂载数。
      */
     suspend fun addTagNamesToNote(noteId: Long, tagNames: List<String>): Int {
+        var added = 0
         val now = System.currentTimeMillis()
-        val resolvedIds = resolveOrCreateTagIds(tagNames, now)
-        if (resolvedIds.isEmpty()) return 0
-
-        val currentTagIds = dao.getNoteWithTodos(noteId)?.tags.orEmpty().map { it.id }.toSet()
-        val toInsert = resolvedIds.filter { it !in currentTagIds }
-        if (toInsert.isEmpty()) return 0
-
-        toInsert.forEach { tagId ->
-            dao.insertNoteTag(NoteTagCrossRef(noteId = noteId, tagId = tagId))
+        transactionRunner {
+            added = workspaceAiActionExecutor.addTagNamesToNoteInTx(noteId, tagNames, now)
         }
-        dao.touchNote(noteId, now)
-        return toInsert.size
+        if (added > 0) {
+            suspendRunCatching { onDataChanged() }
+        }
+        return added
     }
 
     /**
      * 批量应用 AI 推荐标签结果，返回实际至少新增了 1 个标签的备忘录篇数。
      */
     suspend fun applyBatchTagSuggestions(suggestions: List<BatchTagSuggestion>): Int {
+        if (suggestions.isEmpty()) return 0
         var affectedNotes = 0
-        suggestions.forEach { suggestion ->
-            if (addTagNamesToNote(suggestion.noteId, suggestion.tagNames) > 0) {
-                affectedNotes++
+        val now = System.currentTimeMillis()
+        transactionRunner {
+            var count = 0
+            suggestions.forEach { suggestion ->
+                if (workspaceAiActionExecutor.addTagNamesToNoteInTx(suggestion.noteId, suggestion.tagNames, now) > 0) {
+                    count++
+                }
             }
+            affectedNotes = count
+        }
+        if (affectedNotes > 0) {
+            suspendRunCatching { onDataChanged() }
         }
         return affectedNotes
     }
@@ -193,338 +241,11 @@ class MemoRepository(
         )
 
     /**
-     * 执行用户在全局 AI 对话中确认的操作计划，支持全生命周期笔记与任意内容字段修改。
+     * 在单一数据库事务内原子执行全局 AI 对话确认的操作计划，支持全生命周期笔记与任意内容字段修改。
+     * 提醒调度、磁盘图片清理与小组件刷新均延迟到事务成功提交后执行；若任一步失败，已复制的图片副本会一并回滚清理。
      */
-    suspend fun executeWorkspaceAiActions(actions: List<WorkspaceAiAction>): WorkspaceActionExecutionResult {
-        var appliedCount = 0
-        val createdIds = mutableListOf<Long>()
-        val affectedIds = linkedSetOf<Long>()
-        val summaryLines = mutableListOf<String>()
-
-        for (action in actions) {
-            val noteId = action.noteId
-            when (action.type) {
-                WorkspaceAiActionType.CREATE_NOTE -> {
-                    if (action.title.isNotBlank() || action.body.isNotBlank() || action.todos.isNotEmpty()) {
-                        val newId = createNoteFromAiDraft(
-                            AiMemoDraft(
-                                title = action.title,
-                                body = action.body,
-                                todos = action.todos,
-                                tagNames = action.tags,
-                                reminderAt = action.reminderAt,
-                            ),
-                        )
-                        if (action.pinned == true) setPinned(newId, true)
-                        if (action.archived == true) setArchived(newId, true)
-                        createdIds += newId
-                        affectedIds += newId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已新建备忘录「${action.title.ifBlank { "未命名" }}」" }
-                    }
-                }
-                WorkspaceAiActionType.DUPLICATE_NOTE -> {
-                    val targetId = noteId ?: continue
-                    val copiedId = duplicateNote(targetId) ?: continue
-                    if (action.title.isNotBlank()) {
-                        dao.getNote(copiedId)?.let { copied ->
-                            updateNoteContent(copiedId, action.title, copied.body)
-                        }
-                    }
-                    createdIds += copiedId
-                    affectedIds += copiedId
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已复制生成新备忘录 #$copiedId" }
-                }
-                WorkspaceAiActionType.MERGE_NOTES -> {
-                    val sources = action.sourceNoteIds.distinct().mapNotNull { dao.getNoteWithTodos(it) }
-                    if (sources.size < 2) continue
-                    val target = noteId?.let { id -> sources.firstOrNull { it.note.id == id } ?: dao.getNoteWithTodos(id) }
-                    val mergedTitle = action.title.ifBlank {
-                        target?.note?.title?.takeIf { it.isNotBlank() }
-                            ?: sources.firstOrNull { it.note.title.isNotBlank() }?.note?.title
-                            ?: "合并备忘录"
-                    }
-                    val mergedBody = action.body.trim().ifEmpty {
-                        sources.mapNotNull { src ->
-                            val t = src.note.title.trim()
-                            val b = src.note.body.trim()
-                            when {
-                                t.isNotEmpty() && b.isNotEmpty() -> "## $t\n$b"
-                                b.isNotEmpty() -> b
-                                t.isNotEmpty() -> "## $t"
-                                else -> null
-                            }
-                        }.joinToString("\n\n")
-                    }
-                    val combinedTodos = sources.flatMap { it.todos }
-                        .map { it.text.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                    val combinedTags = sources.flatMap { it.tags }
-                        .map { it.name.trim() }
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-
-                    val resolvedId = if (target != null) {
-                        updateNoteContent(target.note.id, mergedTitle, mergedBody)
-                        if (combinedTodos.isNotEmpty()) addTodosToNote(target.note.id, combinedTodos)
-                        if (combinedTags.isNotEmpty()) addTagNamesToNote(target.note.id, combinedTags)
-                        target.note.id
-                    } else {
-                        createNoteFromAiDraft(
-                            AiMemoDraft(
-                                title = mergedTitle,
-                                body = mergedBody,
-                                todos = combinedTodos,
-                                tagNames = combinedTags,
-                            ),
-                        ).also { createdIds += it }
-                    }
-                    if (action.flagValue) {
-                        sources.forEach { src ->
-                            if (src.note.id != resolvedId && !src.note.isTrashed) {
-                                setArchived(src.note.id, true)
-                                affectedIds += src.note.id
-                            }
-                        }
-                    }
-                    affectedIds += resolvedId
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已合并 ${sources.size} 条备忘录为「$mergedTitle」" }
-                }
-                WorkspaceAiActionType.UPDATE_NOTE -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    val nextTitle = if (action.clearTitle) "" else action.title.ifBlank { existing.title }
-                    val nextBody = if (action.clearBody) "" else action.body.ifBlank { existing.body }
-                    updateNoteContent(existing.id, nextTitle, nextBody)
-                    if (action.todos.isNotEmpty()) {
-                        addTodosToNote(existing.id, action.todos)
-                    }
-                    if (action.tags.isNotEmpty()) {
-                        addTagNamesToNote(existing.id, action.tags)
-                    }
-                    affectedIds += existing.id
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已更新备忘录「${nextTitle.ifBlank { "无标题" }}」" }
-                }
-                WorkspaceAiActionType.APPEND_NOTE -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    val appendBody = action.body.trim()
-                    if (appendBody.isNotEmpty()) {
-                        val mergedBody = if (existing.body.isBlank()) appendBody else "${existing.body.trimEnd()}\n\n$appendBody"
-                        updateNoteContent(existing.id, existing.title, mergedBody)
-                        affectedIds += existing.id
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已向「${existing.title.ifBlank { "无标题" }}」追加正文" }
-                    }
-                }
-                WorkspaceAiActionType.PREPEND_NOTE -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    val prependBody = action.body.trim()
-                    if (prependBody.isNotEmpty()) {
-                        val mergedBody = if (existing.body.isBlank()) prependBody else "$prependBody\n\n${existing.body.trimStart()}"
-                        updateNoteContent(existing.id, existing.title, mergedBody)
-                        affectedIds += existing.id
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已在「${existing.title.ifBlank { "无标题" }}」开头插入内容" }
-                    }
-                }
-                WorkspaceAiActionType.REPLACE_TEXT -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    val find = action.findText
-                    if (find.isEmpty()) continue
-                    val exactMatch = existing.title.contains(find) || existing.body.contains(find)
-                    val ignoreCase = !exactMatch
-                    val nextTitle = if (action.replaceAll) {
-                        existing.title.replace(find, action.replaceText, ignoreCase = ignoreCase)
-                    } else {
-                        existing.title.replaceFirst(find, action.replaceText, ignoreCase = ignoreCase)
-                    }
-                    val nextBody = if (action.replaceAll || nextTitle == existing.title) {
-                        if (action.replaceAll) {
-                            existing.body.replace(find, action.replaceText, ignoreCase = ignoreCase)
-                        } else {
-                            existing.body.replaceFirst(find, action.replaceText, ignoreCase = ignoreCase)
-                        }
-                    } else {
-                        existing.body
-                    }
-                    if (nextTitle != existing.title || nextBody != existing.body) {
-                        updateNoteContent(existing.id, nextTitle, nextBody)
-                        affectedIds += existing.id
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已精准替换「${existing.title.ifBlank { "无标题" }}」中的内容" }
-                    }
-                }
-                WorkspaceAiActionType.ADD_TODOS -> {
-                    val targetId = noteId ?: continue
-                    if (dao.getNote(targetId) == null) continue
-                    val items = if (action.todos.isNotEmpty()) action.todos else listOfNotNull(action.todoText.takeIf { it.isNotBlank() })
-                    val added = addTodosToNote(targetId, items)
-                    if (added > 0) {
-                        affectedIds += targetId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已添加 $added 条待办" }
-                    }
-                }
-                WorkspaceAiActionType.UPDATE_TODO -> {
-                    val targetId = noteId ?: continue
-                    val targetQuery = action.todoText.trim()
-                    if (targetQuery.isEmpty()) continue
-                    val todos = dao.getTodosForNote(targetId)
-                    val matched = todos.firstOrNull { it.text.trim().equals(targetQuery, ignoreCase = true) }
-                        ?: todos.firstOrNull { it.text.contains(targetQuery, ignoreCase = true) }
-                        ?: continue
-                    val nextText = action.newTodoText.ifBlank { matched.text }
-                    val nextDone = if (action.todoDoneSpecified) action.todoDone else matched.isDone
-                    updateTodo(matched, text = nextText, isDone = nextDone)
-                    affectedIds += targetId
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已更新待办「$nextText」" }
-                }
-                WorkspaceAiActionType.TOGGLE_TODO -> {
-                    val targetId = noteId ?: continue
-                    val targetQuery = action.todoText.trim()
-                    if (targetQuery.isEmpty()) continue
-                    val todos = dao.getTodosForNote(targetId)
-                    val matched = todos.firstOrNull { it.text.trim().equals(targetQuery, ignoreCase = true) }
-                        ?: todos.firstOrNull { it.text.contains(targetQuery, ignoreCase = true) }
-                        ?: continue
-                    updateTodo(matched, isDone = action.todoDone)
-                    affectedIds += targetId
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已将「${matched.text}」标为${if (action.todoDone) "已完成" else "未完成"}" }
-                }
-                WorkspaceAiActionType.DELETE_TODO -> {
-                    val targetId = noteId ?: continue
-                    if (dao.getNote(targetId) == null) continue
-                    val targetQuery = action.todoText.trim()
-                    if (targetQuery.isNotEmpty()) {
-                        val todos = dao.getTodosForNote(targetId)
-                        val matched = todos.firstOrNull { it.text.trim().equals(targetQuery, ignoreCase = true) }
-                            ?: todos.firstOrNull { it.text.contains(targetQuery, ignoreCase = true) }
-                            ?: continue
-                        deleteTodo(matched)
-                        affectedIds += targetId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已删除待办「${matched.text}」" }
-                    } else if (action.flagValue) {
-                        val deleted = deleteCompletedTodos(targetId)
-                        if (deleted > 0) {
-                            affectedIds += targetId
-                            appliedCount++
-                            summaryLines += action.summary.ifBlank { "已清理 $deleted 条已完成待办" }
-                        }
-                    }
-                }
-                WorkspaceAiActionType.SET_ALL_TODOS_DONE -> {
-                    val targetId = noteId ?: continue
-                    if (dao.getNote(targetId) == null) continue
-                    val updated = setAllTodosDone(targetId, action.flagValue)
-                    if (updated > 0) {
-                        affectedIds += targetId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已将 $updated 条待办标为${if (action.flagValue) "已完成" else "未完成"}" }
-                    }
-                }
-                WorkspaceAiActionType.ADD_TAGS -> {
-                    val targetId = noteId ?: continue
-                    if (dao.getNote(targetId) == null) continue
-                    val added = addTagNamesToNote(targetId, action.tags)
-                    if (added > 0) {
-                        affectedIds += targetId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已添加 $added 个标签" }
-                    }
-                }
-                WorkspaceAiActionType.REMOVE_TAGS -> {
-                    val targetId = noteId ?: continue
-                    val noteWithTodos = dao.getNoteWithTodos(targetId) ?: continue
-                    val removeLower = action.tags.map { it.trim().removePrefix("#").trim().lowercase() }
-                        .filter { it.isNotEmpty() }
-                        .toSet()
-                    if (removeLower.isEmpty()) continue
-                    val remainingIds = noteWithTodos.tags
-                        .filterNot { it.name.trim().lowercase() in removeLower }
-                        .map { it.id }
-                    if (remainingIds.size < noteWithTodos.tags.size) {
-                        replaceTagsForNote(targetId, remainingIds)
-                        affectedIds += targetId
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已移除标签 ${action.tags.joinToString("、")}" }
-                    }
-                }
-                WorkspaceAiActionType.REPLACE_TAGS -> {
-                    val targetId = noteId ?: continue
-                    if (dao.getNote(targetId) == null) continue
-                    val tagIds = resolveOrCreateTagIds(action.tags, System.currentTimeMillis())
-                    replaceTagsForNote(targetId, tagIds)
-                    affectedIds += targetId
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank {
-                        if (tagIds.isEmpty()) "已清空全部标签" else "已替换标签为 ${action.tags.joinToString("、")}"
-                    }
-                }
-                WorkspaceAiActionType.SET_PINNED -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    setPinned(existing.id, action.flagValue)
-                    affectedIds += existing.id
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "${if (action.flagValue) "已置顶" else "已取消置顶"}「${existing.title.ifBlank { "无标题" }}」" }
-                }
-                WorkspaceAiActionType.SET_ARCHIVED -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    setArchived(existing.id, action.flagValue)
-                    affectedIds += existing.id
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "${if (action.flagValue) "已归档" else "已取消归档"}「${existing.title.ifBlank { "无标题" }}」" }
-                }
-                WorkspaceAiActionType.SET_REMINDER -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    if (existing.isTrashed) continue
-                    val targetTime = if (action.clearReminder) null else action.reminderAt
-                    setReminder(existing.id, targetTime)
-                    affectedIds += existing.id
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { if (targetTime == null) "已清除提醒" else "已更新提醒时间" }
-                }
-                WorkspaceAiActionType.MOVE_TO_TRASH -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    if (!existing.isTrashed) {
-                        moveNoteToTrash(existing.id)
-                        affectedIds += existing.id
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已将「${existing.title.ifBlank { "无标题" }}」移入最近删除" }
-                    }
-                }
-                WorkspaceAiActionType.RESTORE_NOTE -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    if (existing.isTrashed) {
-                        restoreNoteFromTrash(existing.id)
-                        affectedIds += existing.id
-                        appliedCount++
-                        summaryLines += action.summary.ifBlank { "已恢复「${existing.title.ifBlank { "无标题" }}」" }
-                    }
-                }
-                WorkspaceAiActionType.DELETE_PERMANENTLY -> {
-                    val existing = noteId?.let { dao.getNote(it) } ?: continue
-                    deleteNote(existing.id)
-                    affectedIds.remove(existing.id)
-                    appliedCount++
-                    summaryLines += action.summary.ifBlank { "已永久删除「${existing.title.ifBlank { "无标题" }}」" }
-                }
-            }
-        }
-
-        onDataChanged()
-        return WorkspaceActionExecutionResult(
-            appliedCount = appliedCount,
-            createdNoteIds = createdIds,
-            summaryLines = summaryLines,
-            affectedNoteIds = affectedIds.toList(),
-        )
-    }
+    suspend fun executeWorkspaceAiActions(actions: List<WorkspaceAiAction>): WorkspaceActionExecutionResult =
+        workspaceAiActionExecutor.executeWorkspaceAiActions(actions)
 
     /**
      * 在执行 AI 批量操作前保存所有目标笔记的完整快照；若不包含永久删除操作，则返回可一键回滚的撤销快照。
@@ -532,78 +253,15 @@ class MemoRepository(
     suspend fun executeWorkspaceAiActionsWithSnapshot(
         messageId: Long,
         actions: List<WorkspaceAiAction>,
-    ): Pair<WorkspaceActionExecutionResult, WorkspaceUndoSnapshot?> {
-        val candidateIds = buildSet {
-            actions.forEach { action ->
-                action.noteId?.takeIf { it > 0L }?.let(::add)
-                action.sourceNoteIds.filter { it > 0L }.forEach(::add)
-            }
-        }
-        val previousNotes = candidateIds.mapNotNull { id ->
-            dao.getNoteWithTodos(id)?.let { full ->
-                NoteFullSnapshot(
-                    note = full.note,
-                    todos = full.todos.sortedWith(compareBy({ it.position }, { it.id })),
-                    tagIds = full.tags.map { it.id },
-                )
-            }
-        }
-
-        val result = executeWorkspaceAiActions(actions)
-        val hasPermanentDelete = actions.any { it.type == WorkspaceAiActionType.DELETE_PERMANENTLY }
-        val snapshot = if (result.appliedCount > 0 && !hasPermanentDelete) {
-            WorkspaceUndoSnapshot(
-                messageId = messageId,
-                previousNotes = previousNotes,
-                createdNoteIds = result.createdNoteIds,
-                summary = result.summaryLines.joinToString("；"),
-            )
-        } else {
-            null
-        }
-        return result to snapshot
-    }
+    ): Pair<WorkspaceActionExecutionResult, WorkspaceUndoSnapshot?> =
+        workspaceAiActionExecutor.executeWorkspaceAiActionsWithSnapshot(messageId, actions)
 
     /**
      * 一键撤销本轮 AI 对话所创建的笔记与修改的所有既有笔记状态（标题、正文、待办、标签、置顶/归档/回收站/提醒）。
+     * 在数据库事务内原子还原，且自动过滤期间已被用户删除的标签 ID 以防止外键约束崩溃。
      */
-    suspend fun undoWorkspaceAiActions(snapshot: WorkspaceUndoSnapshot): Int {
-        var revertedCount = 0
-        snapshot.createdNoteIds.distinct().forEach { createdId ->
-            val existing = dao.getNote(createdId)
-            if (existing != null) {
-                deleteNote(createdId)
-                revertedCount++
-            }
-        }
-        snapshot.previousNotes.forEach { prev ->
-            val noteId = prev.note.id
-            if (dao.getNote(noteId) != null) {
-                dao.updateNoteEntity(prev.note)
-            } else {
-                dao.insertNote(prev.note)
-            }
-            dao.deleteTodosForNote(noteId)
-            prev.todos.forEachIndexed { idx, todo ->
-                dao.insertTodo(
-                    todo.copy(
-                        id = 0,
-                        noteId = noteId,
-                        position = idx,
-                    ),
-                )
-            }
-            dao.replaceTagsForNote(noteId, prev.tagIds)
-            if (prev.note.reminderAt != null && !prev.note.reminderDone && !prev.note.isTrashed && !prev.note.isArchived) {
-                reminderScheduler.schedule(prev.note)
-            } else {
-                reminderScheduler.cancel(noteId)
-            }
-            revertedCount++
-        }
-        onDataChanged()
-        return revertedCount
-    }
+    suspend fun undoWorkspaceAiActions(snapshot: WorkspaceUndoSnapshot): Int =
+        workspaceAiActionExecutor.undoWorkspaceAiActions(snapshot)
 
     suspend fun getNotesWithTodosByIds(noteIds: List<Long>): List<NoteWithTodos> {
         val targetSet = noteIds.toSet()
@@ -616,45 +274,6 @@ class MemoRepository(
     suspend fun inspectImageStorageStats(): ImageStorageStats = imageStorage.inspectStorageStats()
 
     suspend fun optimizeImageStorage(): ImageOptimizationResult = imageStorage.optimizeOversizedImages()
-
-    private suspend fun resolveOrCreateTagIds(
-        rawTagNames: List<String>,
-        now: Long,
-    ): List<Long> {
-        val cleanTagNames = rawTagNames
-            .map { it.trim().removePrefix("#").trim() }
-            .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
-        if (cleanTagNames.isEmpty()) return emptyList()
-
-        val existingByLower = dao.getAllTags()
-            .associateBy { it.name.trim().lowercase() }
-            .toMutableMap()
-        return cleanTagNames.map { tagName ->
-            val key = tagName.lowercase()
-            val existing = existingByLower[key]
-            if (existing != null) {
-                existing.id
-            } else {
-                val createdId = dao.insertTag(
-                    TagEntity(
-                        name = tagName,
-                        icon = TagEntity.DEFAULT_ICON,
-                        createdAt = now,
-                        updatedAt = now,
-                    ),
-                )
-                existingByLower[key] = TagEntity(
-                    id = createdId,
-                    name = tagName,
-                    icon = TagEntity.DEFAULT_ICON,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-                createdId
-            }
-        }
-    }
 
     suspend fun updateNoteContent(noteId: Long, title: String, body: String) {
         dao.updateNoteContent(noteId, title, body, System.currentTimeMillis())
@@ -670,27 +289,87 @@ class MemoRepository(
         val uniqueIds = noteIds.distinct()
         if (uniqueIds.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-            dao.updatePinnedBatch(chunk, pinned, now)
+        transactionRunner {
+            uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.updatePinnedBatch(chunk, pinned, now)
+            }
         }
-        onDataChanged()
+        suspendRunCatching { onDataChanged() }
         return uniqueIds.size
     }
 
     suspend fun setArchived(noteId: Long, archived: Boolean) {
-        dao.updateArchived(noteId, archived, System.currentTimeMillis())
-        onDataChanged()
+        val now = System.currentTimeMillis()
+        var noteToSchedule: NoteEntity? = null
+        transactionRunner {
+            dao.updateArchived(noteId, archived, now)
+            if (!archived) {
+                noteToSchedule = computeRescheduledReminderNote(noteId, now)
+            }
+        }
+        withContext(NonCancellable) {
+            if (archived) {
+                suspendRunCatching { reminderScheduler.cancel(noteId) }
+            } else {
+                noteToSchedule?.let { note ->
+                    suspendRunCatching { reminderScheduler.schedule(note) }
+                }
+            }
+            suspendRunCatching { onDataChanged() }
+        }
     }
 
     suspend fun setArchivedBatch(noteIds: List<Long>, archived: Boolean): Int {
         val uniqueIds = noteIds.distinct()
         if (uniqueIds.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-            dao.updateArchivedBatch(chunk, archived, now)
+        var notesToSchedule: List<NoteEntity> = emptyList()
+        transactionRunner {
+            uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.updateArchivedBatch(chunk, archived, now)
+            }
+            if (!archived) {
+                val collected = mutableListOf<NoteEntity>()
+                uniqueIds.forEach { noteId ->
+                    computeRescheduledReminderNote(noteId, now)?.let { collected += it }
+                }
+                notesToSchedule = collected
+            }
         }
-        onDataChanged()
+        withContext(NonCancellable) {
+            if (archived) {
+                uniqueIds.forEach { noteId ->
+                    suspendRunCatching { reminderScheduler.cancel(noteId) }
+                }
+            } else {
+                notesToSchedule.forEach { note ->
+                    suspendRunCatching { reminderScheduler.schedule(note) }
+                }
+            }
+            suspendRunCatching { onDataChanged() }
+        }
         return uniqueIds.size
+    }
+
+    private suspend fun computeRescheduledReminderNote(noteId: Long, now: Long): NoteEntity? {
+        val note = dao.getNote(noteId) ?: return null
+        val reminderAt = note.reminderAt ?: return null
+        if (note.isTrashed || note.isArchived || note.reminderDone) return null
+        if (reminderAt > now) {
+            return note
+        }
+        if (note.repeatRule != ReminderRepeatRule.NONE) {
+            val nextAt = note.repeatRule.nextOccurrenceMillis(reminderAt, now) ?: return null
+            dao.updateReminderWithRepeat(
+                noteId = noteId,
+                reminderAt = nextAt,
+                reminderDone = false,
+                reminderRepeat = note.repeatRule.name,
+                updatedAt = now,
+            )
+            return note.copy(reminderAt = nextAt, reminderDone = false, updatedAt = now)
+        }
+        return null
     }
 
     suspend fun setReminder(
@@ -700,27 +379,68 @@ class MemoRepository(
     ) {
         val now = System.currentTimeMillis()
         val effectiveRepeat = if (reminderAt == null) ReminderRepeatRule.NONE else repeatRule
-        dao.updateReminderWithRepeat(
-            noteId = noteId,
-            reminderAt = reminderAt,
-            reminderDone = reminderAt == null,
-            reminderRepeat = effectiveRepeat.name,
-            updatedAt = now,
-        )
-
-        val note = dao.getNote(noteId)
-        if (reminderAt == null || note == null) {
-            reminderScheduler.cancel(noteId)
-        } else {
-            reminderScheduler.schedule(
-                note.copy(
-                    reminderAt = reminderAt,
-                    reminderDone = false,
-                    reminderRepeat = effectiveRepeat.name,
-                ),
+        var previousNote: NoteEntity? = null
+        var committedNote: NoteEntity? = null
+        transactionRunner {
+            previousNote = dao.getNote(noteId)
+            dao.updateReminderWithRepeat(
+                noteId = noteId,
+                reminderAt = reminderAt,
+                reminderDone = reminderAt == null,
+                reminderRepeat = effectiveRepeat.name,
+                updatedAt = now,
             )
+            committedNote = dao.getNote(noteId)
         }
-        onDataChanged()
+
+        val targetNote = committedNote
+        if (
+            targetNote == null ||
+            targetNote.reminderAt == null ||
+            targetNote.reminderDone ||
+            targetNote.isArchived ||
+            targetNote.isTrashed
+        ) {
+            withContext(NonCancellable) {
+                suspendRunCatching { reminderScheduler.cancel(noteId) }
+                suspendRunCatching { onDataChanged() }
+            }
+            return
+        }
+
+        var scheduleFailure: Throwable? = null
+        withContext(NonCancellable) {
+            suspendRunCatching { reminderScheduler.schedule(targetNote) }
+                .onFailure { err ->
+                    scheduleFailure = err
+                    // 调度失败时按 CAS 语义补偿回滚数据库提醒字段，避免未调度的幽灵提醒残留在库中
+                    val prev = previousNote
+                    if (prev != null) {
+                        suspendRunCatching {
+                            transactionRunner {
+                                val latest = dao.getNote(noteId)
+                                if (
+                                    latest != null &&
+                                    latest.reminderAt == targetNote.reminderAt &&
+                                    latest.reminderDone == targetNote.reminderDone &&
+                                    latest.reminderRepeat == targetNote.reminderRepeat &&
+                                    latest.updatedAt == targetNote.updatedAt
+                                ) {
+                                    dao.updateReminderWithRepeat(
+                                        noteId = noteId,
+                                        reminderAt = prev.reminderAt,
+                                        reminderDone = prev.reminderDone,
+                                        reminderRepeat = prev.reminderRepeat,
+                                        updatedAt = prev.updatedAt,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            suspendRunCatching { onDataChanged() }
+        }
+        scheduleFailure?.let { throw it }
     }
 
     /**
@@ -730,8 +450,10 @@ class MemoRepository(
     suspend fun moveNoteToTrash(noteId: Long) {
         val now = System.currentTimeMillis()
         dao.moveToTrash(noteId = noteId, deletedAt = now, updatedAt = now)
-        reminderScheduler.cancel(noteId)
-        onDataChanged()
+        withContext(NonCancellable) {
+            suspendRunCatching { reminderScheduler.cancel(noteId) }
+            suspendRunCatching { onDataChanged() }
+        }
     }
 
     /**
@@ -741,30 +463,62 @@ class MemoRepository(
         val uniqueIds = noteIds.distinct()
         if (uniqueIds.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-            dao.moveToTrashBatch(noteIds = chunk, deletedAt = now, updatedAt = now)
+        transactionRunner {
+            uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.moveToTrashBatch(noteIds = chunk, deletedAt = now, updatedAt = now)
+            }
         }
-        uniqueIds.forEach { reminderScheduler.cancel(it) }
+        withContext(NonCancellable) {
+            uniqueIds.forEach { noteId ->
+                suspendRunCatching { reminderScheduler.cancel(noteId) }
+            }
+            suspendRunCatching { onDataChanged() }
+        }
         return uniqueIds.size
     }
 
     /**
-     * 从“最近删除”回收站恢复指定备忘录，保留其原有的正文、待办、图片与标签关联。
+     * 从“最近删除”回收站恢复指定备忘录，保留其原有的正文、待办、图片与标签关联；
+     * 若恢复后的笔记仍携带活跃的未来提醒或重复提醒，则自动重排（过期重复提醒自动顺延至未来）。
      */
     suspend fun restoreNoteFromTrash(noteId: Long) {
-        dao.restoreFromTrash(noteId = noteId, updatedAt = System.currentTimeMillis())
-        onDataChanged()
+        val now = System.currentTimeMillis()
+        var noteToSchedule: NoteEntity? = null
+        transactionRunner {
+            dao.restoreFromTrash(noteId = noteId, updatedAt = now)
+            noteToSchedule = computeRescheduledReminderNote(noteId, now)
+        }
+        withContext(NonCancellable) {
+            noteToSchedule?.let { note ->
+                suspendRunCatching { reminderScheduler.schedule(note) }
+            }
+            suspendRunCatching { onDataChanged() }
+        }
     }
 
     /**
-     * 批量从“最近删除”回收站恢复备忘录。
+     * 批量从“最近删除”回收站恢复备忘录，并在单一事务内同步计算需重排的活跃提醒。
      */
     suspend fun restoreNotesFromTrash(noteIds: List<Long>): Int {
         val uniqueIds = noteIds.distinct()
         if (uniqueIds.isEmpty()) return 0
         val now = System.currentTimeMillis()
-        uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-            dao.restoreFromTrashBatch(noteIds = chunk, updatedAt = now)
+        var notesToSchedule: List<NoteEntity> = emptyList()
+        transactionRunner {
+            uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.restoreFromTrashBatch(noteIds = chunk, updatedAt = now)
+            }
+            val collected = mutableListOf<NoteEntity>()
+            uniqueIds.forEach { noteId ->
+                computeRescheduledReminderNote(noteId, now)?.let { collected += it }
+            }
+            notesToSchedule = collected
+        }
+        withContext(NonCancellable) {
+            notesToSchedule.forEach { note ->
+                suspendRunCatching { reminderScheduler.schedule(note) }
+            }
+            suspendRunCatching { onDataChanged() }
         }
         return uniqueIds.size
     }
@@ -773,12 +527,18 @@ class MemoRepository(
      * 永久删除单条备忘录并清理关联的本地图片与提醒任务。
      */
     suspend fun deleteNote(noteId: Long) {
-        // 先收集关联图片路径，删库后再清理磁盘孤儿文件，避免文件泄漏
-        val imageUris = dao.getImagesForNote(noteId).map { it.uri }
-        dao.getNote(noteId)?.let { dao.deleteNote(it) }
-        reminderScheduler.cancel(noteId)
-        imageStorage.deleteFiles(imageUris)
-        onDataChanged()
+        // 先在单一事务内收集关联图片路径并删库，提交后再在 NonCancellable 中清理提醒与本地孤儿文件
+        var imageUris: List<String> = emptyList()
+        transactionRunner {
+            val collectedUris = dao.getImagesForNote(noteId).map { it.uri }.distinct()
+            dao.getNote(noteId)?.let { dao.deleteNote(it) }
+            imageUris = collectedUris
+        }
+        withContext(NonCancellable) {
+            suspendRunCatching { reminderScheduler.cancel(noteId) }
+            deleteImageFilesResilient(imageUris)
+            suspendRunCatching { onDataChanged() }
+        }
     }
 
     /**
@@ -787,15 +547,22 @@ class MemoRepository(
     suspend fun deleteNotesPermanently(noteIds: List<Long>): Int {
         val uniqueIds = noteIds.distinct()
         if (uniqueIds.isEmpty()) return 0
-        val imageUris = uniqueIds.flatMap { noteId ->
-            dao.getImagesForNote(noteId).map { it.uri }
+        var imageUris: List<String> = emptyList()
+        transactionRunner {
+            val collectedUris = uniqueIds.flatMap { noteId ->
+                dao.getImagesForNote(noteId).map { it.uri }
+            }.distinct()
+            uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.deleteNotesByIds(chunk)
+            }
+            imageUris = collectedUris
         }
-        uniqueIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
-            dao.deleteNotesByIds(chunk)
-        }
-        uniqueIds.forEach { reminderScheduler.cancel(it) }
-        if (imageUris.isNotEmpty()) {
-            imageStorage.deleteFiles(imageUris)
+        withContext(NonCancellable) {
+            uniqueIds.forEach { noteId ->
+                suspendRunCatching { reminderScheduler.cancel(noteId) }
+            }
+            deleteImageFilesResilient(imageUris)
+            suspendRunCatching { onDataChanged() }
         }
         return uniqueIds.size
     }
@@ -804,15 +571,27 @@ class MemoRepository(
      * 一键清空“最近删除”回收站，同步清理所有关联提醒与本地磁盘图片，返回清除的笔记数。
      */
     suspend fun emptyTrash(): Int {
-        val trashedIds = dao.getTrashedNoteIds()
-        if (trashedIds.isEmpty()) return 0
-        val imageUris = trashedIds.flatMap { noteId ->
-            dao.getImagesForNote(noteId).map { it.uri }
+        var trashedIds: List<Long> = emptyList()
+        var imageUris: List<String> = emptyList()
+        transactionRunner {
+            val snapshotIds = dao.getTrashedNoteIds().distinct()
+            if (snapshotIds.isEmpty()) return@transactionRunner
+            val collectedUris = snapshotIds.flatMap { noteId ->
+                dao.getImagesForNote(noteId).map { it.uri }
+            }.distinct()
+            snapshotIds.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                dao.deleteNotesByIds(chunk)
+            }
+            trashedIds = snapshotIds
+            imageUris = collectedUris
         }
-        dao.deleteAllTrashedNotes()
-        trashedIds.forEach { reminderScheduler.cancel(it) }
-        if (imageUris.isNotEmpty()) {
-            imageStorage.deleteFiles(imageUris)
+        if (trashedIds.isEmpty()) return 0
+        withContext(NonCancellable) {
+            trashedIds.forEach { noteId ->
+                suspendRunCatching { reminderScheduler.cancel(noteId) }
+            }
+            deleteImageFilesResilient(imageUris)
+            suspendRunCatching { onDataChanged() }
         }
         return trashedIds.size
     }
@@ -822,20 +601,39 @@ class MemoRepository(
      * 避免用户误点新建后直接返回在列表残留大量空白条目。
      */
     suspend fun deleteIfBlankDraft(noteId: Long): Boolean {
-        val fullNote = dao.getNoteWithTodos(noteId) ?: return false
-        val note = fullNote.note
-        val isBlank = note.title.isBlank() &&
-            note.body.isBlank() &&
-            !note.isPinned &&
-            !note.isArchived &&
-            !note.isTrashed &&
-            note.reminderAt == null &&
-            fullNote.todos.isEmpty() &&
-            fullNote.images.isEmpty() &&
-            fullNote.tags.isEmpty()
-        if (!isBlank) return false
-        deleteNote(noteId)
-        return true
+        var deleted = false
+        transactionRunner {
+            val fullNote = dao.getNoteWithTodos(noteId) ?: return@transactionRunner
+            val note = fullNote.note
+            val isBlank = note.title.isBlank() &&
+                note.body.isBlank() &&
+                !note.isPinned &&
+                !note.isArchived &&
+                !note.isTrashed &&
+                note.reminderAt == null &&
+                fullNote.todos.isEmpty() &&
+                fullNote.images.isEmpty() &&
+                fullNote.tags.isEmpty()
+            if (!isBlank) return@transactionRunner
+            dao.deleteNote(note)
+            deleted = true
+        }
+        if (deleted) {
+            withContext(NonCancellable) {
+                suspendRunCatching { onDataChanged() }
+            }
+        }
+        return deleted
+    }
+
+    private suspend fun deleteImageFilesResilient(imageUris: List<String>) {
+        if (imageUris.isEmpty()) return
+        suspendRunCatching { imageStorage.deleteFiles(imageUris) }
+            .onFailure {
+                imageUris.forEach { uri ->
+                    suspendRunCatching { imageStorage.deleteFile(uri) }
+                }
+            }
     }
 
     suspend fun addTodo(noteId: Long) {
@@ -900,22 +698,31 @@ class MemoRepository(
      * 避免历史数据存在重复或跳号 position 时交换失效。
      */
     suspend fun moveTodo(noteId: Long, todoId: Long, moveUp: Boolean): Boolean {
-        val ordered = dao.getTodosForNote(noteId).toMutableList()
-        val index = ordered.indexOfFirst { it.id == todoId }
-        if (index < 0) return false
-        val targetIndex = if (moveUp) index - 1 else index + 1
-        if (targetIndex !in ordered.indices) return false
+        var movedAny = false
+        transactionRunner {
+            val ordered = dao.getTodosForNote(noteId).toMutableList()
+            val index = ordered.indexOfFirst { it.id == todoId }
+            if (index < 0) return@transactionRunner
+            val targetIndex = if (moveUp) index - 1 else index + 1
+            if (targetIndex !in ordered.indices) return@transactionRunner
 
-        val moved = ordered.removeAt(index)
-        ordered.add(targetIndex, moved)
+            val moved = ordered.removeAt(index)
+            ordered.add(targetIndex, moved)
 
-        val now = System.currentTimeMillis()
-        val reindexed = ordered.mapIndexed { pos, item ->
-            if (item.position != pos) item.copy(position = pos, updatedAt = now) else item
+            val now = System.currentTimeMillis()
+            val changedTodos = ordered.mapIndexedNotNull { pos, item ->
+                if (item.position != pos) item.copy(position = pos, updatedAt = now) else null
+            }
+            if (changedTodos.isNotEmpty()) {
+                dao.updateTodos(changedTodos)
+            }
+            dao.touchNote(noteId, now)
+            movedAny = true
         }
-        dao.updateTodos(reindexed)
-        dao.touchNote(noteId, now)
-        return true
+        if (movedAny) {
+            suspendRunCatching { onDataChanged() }
+        }
+        return movedAny
     }
 
     /**
@@ -923,6 +730,31 @@ class MemoRepository(
      * 副本默认取消置顶、不归档、不继承旧提醒，适合将常用模板一键复用。
      */
     suspend fun duplicateNote(noteId: Long): Long? {
+        var newNoteId: Long? = null
+        val copiedImageUris = mutableListOf<String>()
+        try {
+            transactionRunner {
+                newNoteId = duplicateNoteInTx(noteId, copiedImageUris)
+            }
+        } catch (t: Throwable) {
+            if (copiedImageUris.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    deleteImageFilesResilient(copiedImageUris)
+                }
+            }
+            throw t
+        }
+
+        if (newNoteId != null) {
+            onDataChanged()
+        }
+        return newNoteId
+    }
+
+    private suspend fun duplicateNoteInTx(
+        noteId: Long,
+        copiedImageUris: MutableList<String>,
+    ): Long? {
         val source = dao.getNoteWithTodos(noteId) ?: return null
         val now = System.currentTimeMillis()
         val newTitle = if (source.note.title.isBlank()) {
@@ -930,7 +762,7 @@ class MemoRepository(
         } else {
             "${source.note.title.trim()}（副本）"
         }
-        val newNoteId = dao.insertNote(
+        val insertedId = dao.insertNote(
             NoteEntity(
                 title = newTitle,
                 body = source.note.body,
@@ -947,7 +779,7 @@ class MemoRepository(
         source.todos.sortedBy { it.position }.forEachIndexed { index, todo ->
             dao.insertTodo(
                 TodoItemEntity(
-                    noteId = newNoteId,
+                    noteId = insertedId,
                     text = todo.text,
                     isDone = todo.isDone,
                     position = index,
@@ -958,26 +790,33 @@ class MemoRepository(
         }
 
         if (source.tags.isNotEmpty()) {
-            dao.replaceTagsForNote(newNoteId, source.tags.map { it.id }.distinct())
+            dao.replaceTagsForNote(insertedId, source.tags.map { it.id }.distinct())
         }
 
-        source.images.sortedBy { it.position }.forEachIndexed { index, image ->
-            val copiedUri = runCatching {
-                imageStorage.duplicateForNote(newNoteId, image.uri)
-            }.getOrNull()
+        var imagePosition = 0
+        source.images.sortedBy { it.position }.forEach { image ->
+            val copiedUri = try {
+                imageStorage.duplicateForNote(insertedId, image.uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
+            }
             if (copiedUri != null) {
+                if (copiedUri != image.uri) {
+                    copiedImageUris += copiedUri
+                }
                 dao.insertImage(
                     NoteImageEntity(
-                        noteId = newNoteId,
+                        noteId = insertedId,
                         uri = copiedUri,
-                        position = index,
+                        position = imagePosition++,
                         createdAt = now,
                     ),
                 )
             }
         }
-
-        return newNoteId
+        return insertedId
     }
 
     suspend fun addImage(noteId: Long, uri: String) {
@@ -995,14 +834,29 @@ class MemoRepository(
 
     suspend fun importAndAddImage(noteId: Long, sourceUri: String): String {
         val copiedUri = imageStorage.copyFromUri(noteId, sourceUri)
-        addImage(noteId, copiedUri)
+        try {
+            transactionRunner {
+                addImage(noteId, copiedUri)
+            }
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                suspendRunCatching { imageStorage.deleteFile(copiedUri) }
+            }
+            throw t
+        }
         return copiedUri
     }
 
     suspend fun deleteImage(image: NoteImageEntity) {
-        dao.deleteImage(image)
-        dao.touchNote(image.noteId, System.currentTimeMillis())
-        imageStorage.deleteFile(image.uri)
+        val now = System.currentTimeMillis()
+        transactionRunner {
+            dao.deleteImage(image)
+            dao.touchNote(image.noteId, now)
+        }
+        withContext(NonCancellable) {
+            suspendRunCatching { imageStorage.deleteFile(image.uri) }
+            suspendRunCatching { onDataChanged() }
+        }
     }
 
     suspend fun createTag(name: String, icon: String = TagEntity.DEFAULT_ICON): Long {
@@ -1089,7 +943,12 @@ class MemoRepository(
      */
     suspend fun importBackupJson(json: String, now: Long = System.currentTimeMillis()): BackupImportResult {
         val document = MemoBackupCodec.decode(json)
-        return importBackupArchive(ParsedBackupArchive(document = document, imageBytesByPath = emptyMap()), now)
+        return importBackupArchive(
+            document = document,
+            now = now,
+            readImageBytes = { null },
+            readCustomWallpaperBytes = { null },
+        )
     }
 
     /**
@@ -1101,9 +960,14 @@ class MemoRepository(
         input: InputStream,
         now: Long = System.currentTimeMillis(),
         onRestoreAppearance: suspend (BackupAppearance, ByteArray?) -> Unit = { _, _ -> },
-    ): BackupImportResult {
-        val parsed = MemoBackupArchive.readArchiveOrJson(input)
-        return importBackupArchive(parsed, now, onRestoreAppearance)
+    ): BackupImportResult = MemoBackupArchive.readArchiveOrJsonStaged(input).use { staged ->
+        importBackupArchive(
+            document = staged.document,
+            now = now,
+            readImageBytes = staged::readImageBytes,
+            readCustomWallpaperBytes = staged::readCustomWallpaperBytes,
+            onRestoreAppearance = onRestoreAppearance,
+        )
     }
 
     private suspend fun buildBackupDocument(
@@ -1174,144 +1038,179 @@ class MemoRepository(
     }
 
     private suspend fun importBackupArchive(
-        parsed: ParsedBackupArchive,
+        document: MemoBackupDocument,
         now: Long,
+        readImageBytes: (String) -> ByteArray?,
+        readCustomWallpaperBytes: () -> ByteArray?,
         onRestoreAppearance: suspend (BackupAppearance, ByteArray?) -> Unit = { _, _ -> },
     ): BackupImportResult {
-        val document = parsed.document
-
-        val tagMap = dao.getAllTags()
-            .associateBy { it.name.trim().lowercase() }
-            .toMutableMap()
         var createdTags = 0
-
-        suspend fun ensureTag(name: String, icon: String, createdAt: Long, updatedAt: Long): TagEntity? {
-            val trimmed = name.trim()
-            if (trimmed.isEmpty()) return null
-            val key = trimmed.lowercase()
-            tagMap[key]?.let { return it }
-            val entity = TagEntity(
-                name = trimmed,
-                icon = icon.trim(),
-                createdAt = createdAt,
-                updatedAt = updatedAt,
-            )
-            val newId = dao.insertTag(entity)
-            val saved = entity.copy(id = newId)
-            tagMap[key] = saved
-            createdTags++
-            return saved
-        }
-
-        document.tags.forEach { backupTag ->
-            ensureTag(
-                name = backupTag.name,
-                icon = backupTag.icon,
-                createdAt = backupTag.createdAt,
-                updatedAt = backupTag.updatedAt,
-            )
-        }
-
-        val existingSignatures = dao.getAllNotesWithTodos()
-            .map { full ->
-                NoteSignature(
-                    title = full.note.title,
-                    body = full.note.body,
-                    createdAt = full.note.createdAt,
-                    updatedAt = full.note.updatedAt,
-                )
-            }
-            .toMutableSet()
-
         var importedNotes = 0
         var skippedDuplicates = 0
         var restoredImages = 0
+        val savedImageUris = mutableListOf<String>()
+        val notesToSchedule = mutableListOf<NoteEntity>()
 
-        for (backupNote in document.notes) {
-            val signature = NoteSignature(
-                title = backupNote.title,
-                body = backupNote.body,
-                createdAt = backupNote.createdAt,
-                updatedAt = backupNote.updatedAt,
-            )
-            if (!existingSignatures.add(signature)) {
-                skippedDuplicates++
-                continue
-            }
+        try {
+            transactionRunner {
+                val tagMap = dao.getAllTags()
+                    .associateBy { it.name.trim().lowercase() }
+                    .toMutableMap()
 
-            val noteEntity = NoteEntity(
-                title = backupNote.title,
-                body = backupNote.body,
-                isPinned = backupNote.isPinned && backupNote.deletedAt == null,
-                createdAt = backupNote.createdAt,
-                updatedAt = backupNote.updatedAt,
-                reminderAt = backupNote.reminderAt,
-                reminderDone = backupNote.reminderDone,
-                reminderRepeat = ReminderRepeatRule.fromName(backupNote.reminderRepeat).name,
-                isArchived = backupNote.isArchived,
-                deletedAt = backupNote.deletedAt,
-            )
-            val newNoteId = dao.insertNote(noteEntity)
+                suspend fun ensureTag(name: String, icon: String, createdAt: Long, updatedAt: Long): TagEntity? {
+                    val trimmed = name.trim()
+                    if (trimmed.isEmpty()) return null
+                    val key = trimmed.lowercase()
+                    tagMap[key]?.let { return it }
+                    val entity = TagEntity(
+                        name = trimmed,
+                        icon = icon.trim(),
+                        createdAt = createdAt,
+                        updatedAt = updatedAt,
+                    )
+                    val newId = dao.insertTag(entity)
+                    val saved = entity.copy(id = newId)
+                    tagMap[key] = saved
+                    createdTags++
+                    return saved
+                }
 
-            backupNote.todos
-                .sortedBy { it.position }
-                .forEachIndexed { index, todo ->
-                    dao.insertTodo(
-                        TodoItemEntity(
-                            noteId = newNoteId,
-                            text = todo.text,
-                            isDone = todo.isDone,
-                            position = index,
-                            createdAt = todo.createdAt,
-                            updatedAt = todo.updatedAt,
-                        ),
+                document.tags.forEach { backupTag ->
+                    ensureTag(
+                        name = backupTag.name,
+                        icon = backupTag.icon,
+                        createdAt = backupTag.createdAt,
+                        updatedAt = backupTag.updatedAt,
                     )
                 }
 
-            val resolvedTagIds = backupNote.tagNames.mapNotNull { tagName ->
-                ensureTag(
-                    name = tagName,
-                    icon = TagEntity.DEFAULT_ICON,
-                    createdAt = now,
-                    updatedAt = now,
-                )?.id
-            }.distinct()
-            if (resolvedTagIds.isNotEmpty()) {
-                dao.replaceTagsForNote(newNoteId, resolvedTagIds)
-            }
+                val existingSignatures = dao.getAllNotesWithTodos()
+                    .map { full ->
+                        NoteSignature(
+                            title = full.note.title,
+                            body = full.note.body,
+                            createdAt = full.note.createdAt,
+                            updatedAt = full.note.updatedAt,
+                        )
+                    }
+                    .toMutableSet()
 
-            backupNote.images
-                .sortedBy { it.position }
-                .forEachIndexed { index, backupImage ->
-                    val bytes = parsed.imageBytesByPath[backupImage.archivePath] ?: return@forEachIndexed
-                    if (bytes.isEmpty()) return@forEachIndexed
-                    val savedUri = runCatching {
-                        imageStorage.saveImageBytes(newNoteId, bytes)
-                    }.getOrNull() ?: return@forEachIndexed
-                    dao.insertImage(
-                        NoteImageEntity(
-                            noteId = newNoteId,
-                            uri = savedUri,
-                            position = index,
-                            createdAt = backupImage.createdAt,
-                        ),
+                for (backupNote in document.notes) {
+                    val signature = NoteSignature(
+                        title = backupNote.title,
+                        body = backupNote.body,
+                        createdAt = backupNote.createdAt,
+                        updatedAt = backupNote.updatedAt,
                     )
-                    restoredImages++
+                    if (!existingSignatures.add(signature)) {
+                        skippedDuplicates++
+                        continue
+                    }
+
+                    val repeatRule = ReminderRepeatRule.fromName(backupNote.reminderRepeat)
+                    val rawReminderAt = backupNote.reminderAt
+                    val isActiveReminder = !backupNote.isArchived &&
+                        backupNote.deletedAt == null &&
+                        !backupNote.reminderDone &&
+                        rawReminderAt != null
+                    val effectiveReminderAt = if (isActiveReminder) {
+                        when {
+                            rawReminderAt > now -> rawReminderAt
+                            repeatRule != ReminderRepeatRule.NONE -> repeatRule.nextOccurrenceMillis(rawReminderAt, now)
+                            else -> rawReminderAt
+                        }
+                    } else {
+                        rawReminderAt
+                    }
+
+                    val noteEntity = NoteEntity(
+                        title = backupNote.title,
+                        body = backupNote.body,
+                        isPinned = backupNote.isPinned && backupNote.deletedAt == null,
+                        createdAt = backupNote.createdAt,
+                        updatedAt = backupNote.updatedAt,
+                        reminderAt = effectiveReminderAt,
+                        reminderDone = backupNote.reminderDone,
+                        reminderRepeat = repeatRule.name,
+                        isArchived = backupNote.isArchived,
+                        deletedAt = backupNote.deletedAt,
+                    )
+                    val newNoteId = dao.insertNote(noteEntity)
+
+                    backupNote.todos
+                        .sortedBy { it.position }
+                        .forEachIndexed { index, todo ->
+                            dao.insertTodo(
+                                TodoItemEntity(
+                                    noteId = newNoteId,
+                                    text = todo.text,
+                                    isDone = todo.isDone,
+                                    position = index,
+                                    createdAt = todo.createdAt,
+                                    updatedAt = todo.updatedAt,
+                                ),
+                            )
+                        }
+
+                    val resolvedTagIds = backupNote.tagNames.mapNotNull { tagName ->
+                        ensureTag(
+                            name = tagName,
+                            icon = TagEntity.DEFAULT_ICON,
+                            createdAt = now,
+                            updatedAt = now,
+                        )?.id
+                    }.distinct()
+                    if (resolvedTagIds.isNotEmpty()) {
+                        dao.replaceTagsForNote(newNoteId, resolvedTagIds)
+                    }
+
+                    var imagePosition = 0
+                    for (backupImage in backupNote.images.sortedBy { it.position }) {
+                        val bytes = readImageBytes(backupImage.archivePath) ?: continue
+                        if (bytes.isEmpty()) continue
+                        // 图片落盘失败必须抛出触发事务回滚并清理已写图片，避免提交缺图笔记后因去重无法重试恢复
+                        val savedUri = imageStorage.saveImageBytes(newNoteId, bytes)
+                        savedImageUris += savedUri
+                        dao.insertImage(
+                            NoteImageEntity(
+                                noteId = newNoteId,
+                                uri = savedUri,
+                                position = imagePosition++,
+                                createdAt = backupImage.createdAt,
+                            ),
+                        )
+                        restoredImages++
+                    }
+
+                    if (isActiveReminder && effectiveReminderAt != null && effectiveReminderAt > now) {
+                        notesToSchedule += noteEntity.copy(id = newNoteId)
+                    }
+
+                    importedNotes++
                 }
-
-            val reminderAt = backupNote.reminderAt
-            if (backupNote.deletedAt == null && !backupNote.reminderDone && reminderAt != null && reminderAt > now) {
-                reminderScheduler.schedule(noteEntity.copy(id = newNoteId))
             }
-
-            importedNotes++
+        } catch (t: Throwable) {
+            if (savedImageUris.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    deleteImageFilesResilient(savedImageUris)
+                }
+            }
+            throw t
         }
 
-        val restoredAppearance = document.appearance?.let { app ->
-            onRestoreAppearance(app, parsed.customWallpaperBytes)
-            true
-        } ?: false
-        onDataChanged()
+        var restoredAppearance = false
+        withContext(NonCancellable) {
+            notesToSchedule.forEach { note ->
+                suspendRunCatching { reminderScheduler.schedule(note) }
+            }
+            restoredAppearance = document.appearance?.let { app ->
+                suspendRunCatching {
+                    onRestoreAppearance(app, readCustomWallpaperBytes())
+                    true
+                }.getOrDefault(false)
+            } ?: false
+            suspendRunCatching { onDataChanged() }
+        }
 
         return BackupImportResult(
             importedNotes = importedNotes,

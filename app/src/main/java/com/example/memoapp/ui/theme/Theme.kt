@@ -362,17 +362,13 @@ fun MemoAppTheme(
         effectiveAccentArgb,
         effectiveSecondaryArgb,
     ) {
-        if (!animeEnabled) {
-            baseScheme
-        } else {
-            buildAnimeColorScheme(
-                preset = backgroundSettings.preset,
-                darkTheme = darkTheme,
-                fallback = baseScheme,
-                customAccentArgb = effectiveAccentArgb,
-                customSecondaryArgb = effectiveSecondaryArgb,
-            )
-        }
+        resolveMemoColorScheme(
+            preset = backgroundSettings.preset,
+            darkTheme = darkTheme,
+            animeAccentEnabled = animeEnabled,
+            customAccentArgb = effectiveAccentArgb,
+            customSecondaryArgb = effectiveSecondaryArgb,
+        )
     }
     val typography = remember(fontScaleMode) { buildScaledTypography(fontScaleMode.scale) }
 
@@ -384,6 +380,27 @@ fun MemoAppTheme(
             colorScheme = activeScheme,
             typography = typography,
             content = content,
+        )
+    }
+}
+
+internal fun resolveMemoColorScheme(
+    preset: BackgroundPreset,
+    darkTheme: Boolean,
+    animeAccentEnabled: Boolean = preset != BackgroundPreset.DEFAULT,
+    customAccentArgb: Int? = null,
+    customSecondaryArgb: Int? = null,
+): androidx.compose.material3.ColorScheme {
+    val fallback = if (darkTheme) DarkColors else LightColors
+    return if (!animeAccentEnabled) {
+        fallback
+    } else {
+        buildAnimeColorScheme(
+            preset = preset,
+            darkTheme = darkTheme,
+            fallback = fallback,
+            customAccentArgb = customAccentArgb,
+            customSecondaryArgb = customSecondaryArgb,
         )
     }
 }

@@ -1,6 +1,12 @@
 package com.example.memoapp.ui.dialogs
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -55,6 +61,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +74,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.memoapp.ai.AiMemoDraft
 import com.example.memoapp.ai.AiSettings
 import com.example.memoapp.data.ImageTransformHelper
@@ -93,27 +102,73 @@ fun VisionCaptureMemoSheet(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val animeStyle = LocalAnimeStyle.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    var selectedUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var activeCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedUri = remember(selectedUriString) { selectedUriString?.let(Uri::parse) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
-    var hint by remember { mutableStateOf("提取图片文字、待办清单并总结标题") }
-    var attachOriginalImage by remember { mutableStateOf(true) }
+    var hint by rememberSaveable { mutableStateOf("提取图片文字、待办清单并总结标题") }
+    var attachOriginalImage by rememberSaveable { mutableStateOf(true) }
     var isAnalyzing by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var previewDraft by remember { mutableStateOf<AiMemoDraft?>(null) }
 
+    fun deleteTempCameraFile(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching {
+            val cameraDir = File(context.cacheDir, "camera").canonicalFile
+            val target = File(path).canonicalFile
+            if (target.parentFile == cameraDir && target.isFile) {
+                target.delete()
+            }
+        }
+    }
+
+    fun cleanupUnsavedTempCameraFiles() {
+        val pendingPath = pendingCameraFilePath
+        val activePath = activeCameraFilePath
+        pendingCameraUriString = null
+        pendingCameraFilePath = null
+        activeCameraFilePath = null
+        if (!pendingPath.isNullOrBlank() && pendingPath != savedCameraFilePath) {
+            deleteTempCameraFile(pendingPath)
+        }
+        if (!activePath.isNullOrBlank() && activePath != pendingPath && activePath != savedCameraFilePath) {
+            deleteTempCameraFile(activePath)
+        }
+    }
+
     val cameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture(),
     ) { success ->
-        val captured = pendingCameraUri
-        if (success && captured != null) {
-            selectedUri = captured
+        val captured = pendingCameraUriString
+        val capturedPath = pendingCameraFilePath
+        pendingCameraUriString = null
+        pendingCameraFilePath = null
+        if (success && !captured.isNullOrBlank()) {
+            val previousActivePath = activeCameraFilePath
+            if (!previousActivePath.isNullOrBlank() &&
+                previousActivePath != capturedPath &&
+                previousActivePath != savedCameraFilePath
+            ) {
+                deleteTempCameraFile(previousActivePath)
+            }
+            activeCameraFilePath = capturedPath
+            savedCameraFilePath = null
+            selectedUriString = captured
             previewDraft = null
             errorMessage = null
+        } else if (!capturedPath.isNullOrBlank()) {
+            if (capturedPath != activeCameraFilePath && capturedPath != savedCameraFilePath) {
+                deleteTempCameraFile(capturedPath)
+            }
         }
     }
 
@@ -121,7 +176,13 @@ fun VisionCaptureMemoSheet(
         ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
-            selectedUri = uri
+            val previousActivePath = activeCameraFilePath
+            if (!previousActivePath.isNullOrBlank() && previousActivePath != savedCameraFilePath) {
+                deleteTempCameraFile(previousActivePath)
+            }
+            activeCameraFilePath = null
+            savedCameraFilePath = null
+            selectedUriString = uri.toString()
             previewDraft = null
             errorMessage = null
         }
@@ -139,33 +200,86 @@ fun VisionCaptureMemoSheet(
                 context.contentResolver.openInputStream(uri)?.use {
                     BitmapFactory.decodeStream(it, null, bounds)
                 }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
                 val sampleSize = ImageTransformHelper.calculateInSampleSize(
                     width = bounds.outWidth,
                     height = bounds.outHeight,
                     maxDimension = 960,
                 )
+                val exifOrientation = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        ExifInterface(stream).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL,
+                        )
+                    }
+                }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
                 val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, opts)?.asImageBitmap()
+                val raw = context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it, null, opts)
+                } ?: return@runCatching null
+                val transform = ImageTransformHelper.computeExifTransform(exifOrientation)
+                val oriented = if (transform.rotationDegrees != 0f || transform.flipHorizontal) {
+                    val matrix = Matrix().apply {
+                        if (transform.flipHorizontal) postScale(-1f, 1f)
+                        if (transform.rotationDegrees != 0f) postRotate(transform.rotationDegrees)
+                    }
+                    runCatching {
+                        Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+                    }.getOrNull()?.also { rotated ->
+                        if (rotated !== raw) raw.recycle()
+                    } ?: raw
+                } else {
+                    raw
                 }
+                oriented.asImageBitmap()
             }.getOrNull()
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose { activeJob?.cancel() }
+        onDispose {
+            activeJob?.cancel()
+            val activity = context.findActivity()
+            val isPreservingStateForRecreation = activity != null && (
+                activity.isChangingConfigurations ||
+                    (!activity.isFinishing && !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+                )
+            if (!isPreservingStateForRecreation) {
+                cleanupUnsavedTempCameraFiles()
+            }
+        }
     }
 
     fun launchCameraCapture() {
-        val captureDir = File(context.cacheDir, "camera").apply { mkdirs() }
-        val photoFile = File(captureDir, "vision_${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            photoFile,
-        )
-        pendingCameraUri = uri
-        cameraLauncher.launch(uri)
+        val stalePendingPath = pendingCameraFilePath
+        pendingCameraUriString = null
+        pendingCameraFilePath = null
+        if (!stalePendingPath.isNullOrBlank() &&
+            stalePendingPath != activeCameraFilePath &&
+            stalePendingPath != savedCameraFilePath
+        ) {
+            deleteTempCameraFile(stalePendingPath)
+        }
+        var createdPhotoFile: File? = null
+        runCatching {
+            val captureDir = File(context.cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File(captureDir, "vision_${System.currentTimeMillis()}.jpg")
+            createdPhotoFile = photoFile
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                photoFile,
+            )
+            pendingCameraUriString = uri.toString()
+            pendingCameraFilePath = photoFile.absolutePath
+            cameraLauncher.launch(uri)
+        }.onFailure { err ->
+            pendingCameraUriString = null
+            pendingCameraFilePath = null
+            deleteTempCameraFile(createdPhotoFile?.absolutePath)
+            errorMessage = err.message ?: "无法打开相机，请检查设备相机权限"
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -183,6 +297,7 @@ fun VisionCaptureMemoSheet(
     ModalBottomSheet(
         onDismissRequest = {
             activeJob?.cancel()
+            cleanupUnsavedTempCameraFiles()
             onDismiss()
         },
         sheetState = sheetState,
@@ -331,7 +446,7 @@ fun VisionCaptureMemoSheet(
                         ) {
                             Text(
                                 text = preset,
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) {
                                     MaterialTheme.colorScheme.onPrimaryContainer
                                 } else {
@@ -408,6 +523,7 @@ fun VisionCaptureMemoSheet(
                     confirmLabel = "保存为备忘录",
                     onConfirm = {
                         val attachUri = if (attachOriginalImage) selectedUri else null
+                        savedCameraFilePath = if (attachUri != null) activeCameraFilePath else null
                         onSaveDraft(currentDraft, attachUri)
                     },
                 )
@@ -427,7 +543,10 @@ fun VisionCaptureMemoSheet(
                     )
                 }
                 TextButton(
-                    onClick = { previewDraft = null },
+                    onClick = {
+                        savedCameraFilePath = null
+                        previewDraft = null
+                    },
                     modifier = Modifier.align(Alignment.End),
                 ) {
                     Text("重新识别")
@@ -437,4 +556,10 @@ fun VisionCaptureMemoSheet(
             Spacer(Modifier.height(4.dp))
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

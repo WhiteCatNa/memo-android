@@ -65,6 +65,7 @@ fun AppBackgroundLayer(
             label = "app_background_crossfade",
         ) { (preset, _) ->
             val drawableRes = preset.drawableResOrNull()
+            val loadedCustomBitmap = customBitmap
             when {
                 drawableRes != null -> {
                     Image(
@@ -74,9 +75,9 @@ fun AppBackgroundLayer(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
-                preset == BackgroundPreset.CUSTOM_IMAGE && customBitmap != null -> {
+                preset == BackgroundPreset.CUSTOM_IMAGE && loadedCustomBitmap != null -> {
                     Image(
-                        bitmap = requireNotNull(customBitmap),
+                        bitmap = loadedCustomBitmap,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -190,6 +191,7 @@ private suspend fun decodeCustomWallpaperBitmap(path: String): ImageBitmap? =
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
             val sampleSize = ImageTransformHelper.calculateInSampleSize(
                 width = bounds.outWidth,
                 height = bounds.outHeight,

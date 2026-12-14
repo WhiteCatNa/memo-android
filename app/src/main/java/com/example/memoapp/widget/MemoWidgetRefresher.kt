@@ -17,28 +17,30 @@ object MemoWidgetRefresher {
     const val ACTION_QUICK_VISION_MEMO = "com.example.memoapp.action.QUICK_VISION_MEMO"
 
     fun refreshAll(context: Context) {
-        val appContext = context.applicationContext
-        val manager = AppWidgetManager.getInstance(appContext)
-        val overviewIds = manager.getAppWidgetIds(
-            ComponentName(appContext, MemoOverviewWidgetProvider::class.java),
-        )
-        if (overviewIds.isNotEmpty()) {
-            val intent = Intent(appContext, MemoOverviewWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, overviewIds)
+        runCatching {
+            val appContext = context.applicationContext
+            val manager = AppWidgetManager.getInstance(appContext) ?: return
+            val overviewIds = manager.getAppWidgetIds(
+                ComponentName(appContext, MemoOverviewWidgetProvider::class.java),
+            )
+            if (overviewIds.isNotEmpty()) {
+                val intent = Intent(appContext, MemoOverviewWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, overviewIds)
+                }
+                appContext.sendBroadcast(intent)
             }
-            appContext.sendBroadcast(intent)
-        }
 
-        val quickIds = manager.getAppWidgetIds(
-            ComponentName(appContext, MemoQuickCaptureWidgetProvider::class.java),
-        )
-        if (quickIds.isNotEmpty()) {
-            val intent = Intent(appContext, MemoQuickCaptureWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, quickIds)
+            val quickIds = manager.getAppWidgetIds(
+                ComponentName(appContext, MemoQuickCaptureWidgetProvider::class.java),
+            )
+            if (quickIds.isNotEmpty()) {
+                val intent = Intent(appContext, MemoQuickCaptureWidgetProvider::class.java).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, quickIds)
+                }
+                appContext.sendBroadcast(intent)
             }
-            appContext.sendBroadcast(intent)
         }
     }
 

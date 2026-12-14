@@ -1,5 +1,7 @@
 package com.example.memoapp
 
+import com.example.memoapp.ai.AiContextBudgeter
+import com.example.memoapp.ai.AiJsonSanitizer
 import com.example.memoapp.ai.DeepSeekPromptAndParser
 import com.example.memoapp.ai.NoteAiAction
 import com.example.memoapp.ai.WorkspaceAiActionType
@@ -11,8 +13,10 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZonedDateTime
 
 class DeepSeekPromptAndParserTest {
     private val zone = ZoneId.of("Asia/Shanghai")
@@ -35,11 +39,44 @@ class DeepSeekPromptAndParserTest {
             "http://127.0.0.1:8080/audio/transcriptions",
             DeepSeekPromptAndParser.resolveEndpointUrl("http://127.0.0.1:8080", "/audio/transcriptions"),
         )
+        assertEquals(
+            "http://localhost:11434/v1/chat/completions",
+            DeepSeekPromptAndParser.resolveEndpointUrl("http://localhost:11434/v1/", "/chat/completions"),
+        )
+        assertEquals(
+            "http://[::1]:8080/chat/completions",
+            DeepSeekPromptAndParser.resolveEndpointUrl("http://[::1]:8080", "/chat/completions"),
+        )
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun resolveEndpointUrlRejectsCleartextRemoteHost() {
         DeepSeekPromptAndParser.resolveEndpointUrl("http://example.com/v1", "/chat/completions")
+    }
+
+    @Test
+    fun resolveEndpointUrlRejectsPseudoLocalhostAndMalformedUrls() {
+        val rejected = listOf(
+            "http://localhost.evil.com/v1",
+            "http://127.0.0.1.evil.com/v1",
+            "http://localhost@evil.com/v1",
+            "http://127.0.0.1@evil.com/v1",
+            "http://[::1].evil.com/v1",
+            "http://127.0.0.2:8080/v1",
+            "https://",
+            "ftp://localhost:8080/v1",
+            "file:///etc/passwd",
+            "https://user:pass@api.deepseek.com/v1",
+            "https://api.deepseek.com\r\nX-Injected: 1",
+        )
+        rejected.forEach { badBaseUrl ->
+            org.junit.Assert.assertThrows(
+                "应拒绝非法地址: $badBaseUrl",
+                IllegalArgumentException::class.java,
+            ) {
+                DeepSeekPromptAndParser.resolveEndpointUrl(badBaseUrl, "/chat/completions")
+            }
+        }
     }
 
     @Test
@@ -435,5 +472,422 @@ class DeepSeekPromptAndParserTest {
         assertTrue(parsed.actions[8].tags.isEmpty())
         assertEquals(WorkspaceAiActionType.DELETE_PERMANENTLY, parsed.actions[9].type)
         assertTrue(parsed.actions[9].type.isDestructive)
+    }
+
+    @Test
+    fun extractAssistantContentHandlesArrayContentPartsAndNonJsonErrorsGracefully() {
+        val arrayContentResp = """
+            {
+              "choices": [
+                {
+                  "message": {
+                    "role": "assistant",
+                    "content": [
+                      {"type": "text", "text": "第一行结果"},
+                      {"type": "text", "text": "第二行结果"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(
+            "第一行结果\n第二行结果",
+            DeepSeekPromptAndParser.extractAssistantContentFromChatResponse(arrayContentResp),
+        )
+
+        val err = org.junit.Assert.assertThrows(IllegalStateException::class.java) {
+            DeepSeekPromptAndParser.extractAssistantContentFromChatResponse("<html><body>502 Bad Gateway</body></html>")
+        }
+        assertTrue(err.message!!.contains("非 JSON"))
+    }
+
+    @Test
+    fun contextBudgeterPrioritizesFocusedKeywordAndPinnedNotesUnderTightCharLimit() {
+        val staleTime = nowMillis - 90 * 86_400_000L
+        val notes = listOf(
+            WorkspaceNoteContext(
+                id = 1L,
+                title = "陈旧杂记A",
+                body = "无关历史流水账 ".repeat(15),
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = staleTime,
+            ),
+            WorkspaceNoteContext(
+                id = 2L,
+                title = "置顶关键笔记",
+                body = "年度复盘要点",
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = true,
+                reminderAt = null,
+                updatedAt = nowMillis - 86_400_000L,
+            ),
+            WorkspaceNoteContext(
+                id = 3L,
+                title = "季度预算核对",
+                body = "核对差旅预算与报销发票",
+                todos = listOf("[未完成] 提交预算表"),
+                tags = listOf("财务"),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = nowMillis - 2 * 86_400_000L,
+            ),
+            WorkspaceNoteContext(
+                id = 4L,
+                title = "用户锁定笔记",
+                body = "当前正在讨论的目标上下文",
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = staleTime,
+            ),
+            WorkspaceNoteContext(
+                id = 5L,
+                title = "陈旧杂记B",
+                body = "另一条无关旧记录 ".repeat(15),
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = staleTime,
+                isTrashed = true,
+            ),
+        )
+
+        val formatted = AiContextBudgeter.formatWorkspaceContext(
+            notes = notes,
+            queryHint = "差旅预算",
+            zoneId = zone,
+            focusedNoteIds = setOf(4L),
+            nowMillis = nowMillis,
+            maxTotalChars = 350,
+        )
+
+        // 锁定笔记、关键词命中笔记与置顶笔记优先入选，剩余预算不足 MIN_ENTRY_BUDGET_CHARS(180) 时陈旧杂记被淘汰
+        assertTrue(formatted.contains("ID: 4"))
+        assertTrue(formatted.contains("ID: 3"))
+        assertTrue(formatted.contains("ID: 2"))
+        assertFalse(formatted.contains("ID: 1"))
+        assertFalse(formatted.contains("ID: 5"))
+        assertTrue(formatted.indexOf("ID: 4") < formatted.indexOf("ID: 3"))
+        assertTrue(formatted.indexOf("ID: 3") < formatted.indexOf("ID: 2"))
+    }
+
+    @Test
+    fun contextBudgeterExtractsSnippetWindowAroundLateKeywordMatch() {
+        val longPrefix = "日常记录流水内容。".repeat(500)
+        val notes = listOf(
+            WorkspaceNoteContext(
+                id = 9L,
+                title = "长笔记",
+                body = "${longPrefix}关键里程碑验收定在周五下午三点。",
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = nowMillis,
+            ),
+        )
+        // 造出 >20 篇以使高优笔记采用 4000 字动态正文预算，并触发后段关键词窗口截取
+        val padded = notes + (10L..35L).map { id ->
+            WorkspaceNoteContext(
+                id = id,
+                title = "占位$id",
+                body = "无关内容",
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = nowMillis - 60 * 86_400_000L,
+            )
+        }
+
+        val formatted = AiContextBudgeter.formatWorkspaceContext(
+            notes = padded,
+            queryHint = "关键里程碑",
+            zoneId = zone,
+            nowMillis = nowMillis,
+            maxNotes = 3,
+        )
+        assertTrue(formatted.contains("关键里程碑验收"))
+        assertTrue(formatted.contains("…"))
+        assertFalse(formatted.contains(longPrefix))
+    }
+
+    @Test
+    fun aiJsonSanitizerRepairsTrailingCommasAndStripsThinkAndCodeFences() {
+        val malformed = """
+            {
+              "title": "包含字符串内逗号, } ] 不应破坏",
+              "items": [
+                {"name": "a",},
+                {"name": "b",},
+              ],
+            }
+        """.trimIndent()
+        val repaired = AiJsonSanitizer.repairTrailingCommas(malformed)
+        val parsed = AiJsonSanitizer.parseJsonValueSafe(malformed) as? Map<*, *>
+        assertEquals("包含字符串内逗号, } ] 不应破坏", parsed?.get("title"))
+        assertEquals(2, (parsed?.get("items") as? List<*>)?.size)
+        assertTrue(repaired.contains("包含字符串内逗号, } ] 不应破坏"))
+
+        val wrappedWithThinkAndNestedFence = """
+            <think>
+            内部推理：保留代码块字符串
+            </think>
+            ```json
+            {
+              "title": "代码片段",
+              "body": "示例：\n```kotlin\nval x = 1\n```",
+              "todos": ["复核",],
+            }
+            ```
+        """.trimIndent()
+        val stripped = AiJsonSanitizer.stripThinkAndFences(wrappedWithThinkAndNestedFence)
+        assertFalse(stripped.contains("<think>"))
+        assertFalse(stripped.startsWith("```"))
+        assertFalse(stripped.endsWith("```"))
+        val unwrapped = AiJsonSanitizer.unwrapJsonObject(stripped)
+        assertEquals("代码片段", unwrapped?.get("title"))
+        assertTrue((unwrapped?.get("body") as String).contains("```kotlin"))
+        assertEquals(listOf("复核"), unwrapped["todos"])
+    }
+
+    @Test
+    fun contextBudgeterHandlesLengthExpandingUnicodeAndSurrogatePairsSafely() {
+        val staleTime = nowMillis - 35 * 86_400_000L
+        val expandingLowBudgetNote = WorkspaceNoteContext(
+            id = 1L,
+            title = "Unicode 扩展测试",
+            body = "\u0130".repeat(450) + "abc",
+            todos = emptyList(),
+            tags = emptyList(),
+            isPinned = false,
+            reminderAt = null,
+            updatedAt = staleTime,
+        )
+        val fillerNotes = (2L..25L).map { id ->
+            WorkspaceNoteContext(
+                id = id,
+                title = "普通笔记$id",
+                body = "常规内容",
+                todos = emptyList(),
+                tags = emptyList(),
+                isPinned = false,
+                reminderAt = null,
+                updatedAt = staleTime - id * 60_000L,
+            )
+        }
+        // queryHint="zzab" 仅命中 1 个 bigram("ab")，使 relevance=25 (<40) 且 recency=0 -> defaultBodyBudget=420
+        val lowBudgetResult = AiContextBudgeter.formatWorkspaceContext(
+            notes = listOf(expandingLowBudgetNote) + fillerNotes,
+            queryHint = "zzab",
+            zoneId = zone,
+            nowMillis = nowMillis,
+            maxNotes = 80,
+        )
+        assertTrue(lowBudgetResult.contains("abc"))
+
+        val expandingHighBudgetNote = WorkspaceNoteContext(
+            id = 99L,
+            title = "长文本扩展测试",
+            body = "\u0130".repeat(4100) + "targettoken",
+            todos = emptyList(),
+            tags = emptyList(),
+            isPinned = false,
+            reminderAt = null,
+            updatedAt = nowMillis,
+        )
+        val highBudgetResult = AiContextBudgeter.formatWorkspaceContext(
+            notes = listOf(expandingHighBudgetNote),
+            queryHint = "targettoken",
+            zoneId = zone,
+            focusedNoteIds = setOf(99L),
+            nowMillis = nowMillis,
+        )
+        assertTrue(highBudgetResult.contains("targettoken"))
+
+        // defaultBodyBudget=420 时 hitIndex=600, rawStart=495(落入低代理), rawEnd=913(落入高代理)
+        val emojiNote = WorkspaceNoteContext(
+            id = 100L,
+            title = "Emoji 边界测试",
+            body = "\uD83D\uDE00".repeat(300) + "ab" + "\uD83D\uDE00".repeat(250),
+            todos = emptyList(),
+            tags = emptyList(),
+            isPinned = false,
+            reminderAt = null,
+            updatedAt = staleTime,
+        )
+        val emojiResult = AiContextBudgeter.formatWorkspaceContext(
+            notes = listOf(emojiNote) + fillerNotes,
+            queryHint = "zzab",
+            zoneId = zone,
+            nowMillis = nowMillis,
+            maxNotes = 3,
+        )
+        assertTrue(emojiResult.contains("ab"))
+        assertTrue(emojiResult.contains("…"))
+        for (idx in emojiResult.indices) {
+            val ch = emojiResult[idx]
+            if (ch.isHighSurrogate()) {
+                assertTrue(
+                    "不应在切片边界留下孤立高代理字符",
+                    idx + 1 < emojiResult.length && emojiResult[idx + 1].isLowSurrogate(),
+                )
+            } else if (ch.isLowSurrogate()) {
+                assertTrue(
+                    "不应在切片边界留下孤立低代理字符",
+                    idx > 0 && emojiResult[idx - 1].isHighSurrogate(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun parseWorkspaceActionsEnforcesStrictBooleansAndRejectsMalformedMutations() {
+        val raw = """
+            {
+              "answer": "已完成解析校验",
+              "actions": [
+                {"type":"UPDATE_TODO","note_id":1,"todo_text":"买牛奶","new_todo_text":"买燕麦奶","done":null},
+                {"type":"UPDATE_TODO","note_id":1,"todo_text":"买牛奶","new_todo_text":"","done":null},
+                {"type":"UPDATE_TODO","note_id":1,"todo_text":"买牛奶","done":"false"},
+                {"type":"SET_PINNED","note_id":1,"value":"false"},
+                {"type":"SET_PINNED","note_id":1,"value":null},
+                {"type":"SET_ARCHIVED","note_id":1,"archived":"FALSE"},
+                {"type":"SET_ARCHIVED","note_id":1,"value":"maybe"},
+                {"type":"SET_ALL_TODOS_DONE","note_id":1,"done":"false"},
+                {"type":"SET_ALL_TODOS_DONE","note_id":1,"done":null},
+                {"type":"TOGGLE_TODO","note_id":1,"todo_text":"买牛奶","done":"false"},
+                {"type":"TOGGLE_TODO","note_id":1,"done":true},
+                {"type":"TOGGLE_TODO","note_id":1,"todo_text":"   ","done":true},
+                {"type":"TOGGLE_TODO","note_id":1,"todo_text":"买牛奶","done":null},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":"工作","summary":"替换为工作"},
+                {"type":"REPLACE_TAGS","note_id":1,"summary":"缺少 tags 字段"},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":null,"summary":"tags 为 null"},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":[{"name":"工作"}],"summary":"对象数组"},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":["  ","#"],"summary":"全空白标签"},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":[]},
+                {"type":"REPLACE_TAGS","note_id":1,"tags":["#工作","项目"]}
+              ]
+            }
+        """.trimIndent()
+
+        val result = DeepSeekPromptAndParser.parseWorkspaceQaResult(
+            rawContent = raw,
+            validNoteIds = setOf(1L),
+            nowMillis = nowMillis,
+            zoneId = zone,
+        )
+
+        assertEquals(8, result.actions.size)
+
+        // 0: UPDATE_TODO with done:null keeps todoDoneSpecified=false instead of marking done
+        assertEquals(WorkspaceAiActionType.UPDATE_TODO, result.actions[0].type)
+        assertEquals("买燕麦奶", result.actions[0].newTodoText)
+        assertFalse(result.actions[0].todoDoneSpecified)
+
+        // 1: UPDATE_TODO with stringified "false" parses todoDone=false
+        assertEquals(WorkspaceAiActionType.UPDATE_TODO, result.actions[1].type)
+        assertTrue(result.actions[1].todoDoneSpecified)
+        assertFalse(result.actions[1].todoDone)
+
+        // 2: SET_PINNED with stringified "false" unpins instead of inverting to true
+        assertEquals(WorkspaceAiActionType.SET_PINNED, result.actions[2].type)
+        assertFalse(result.actions[2].flagValue)
+
+        // 3: SET_ARCHIVED with stringified "FALSE" unarchives
+        assertEquals(WorkspaceAiActionType.SET_ARCHIVED, result.actions[3].type)
+        assertFalse(result.actions[3].flagValue)
+
+        // 4: SET_ALL_TODOS_DONE with stringified "false" marks all uncompleted
+        assertEquals(WorkspaceAiActionType.SET_ALL_TODOS_DONE, result.actions[4].type)
+        assertFalse(result.actions[4].flagValue)
+
+        // 5: TOGGLE_TODO with valid todo_text and stringified "false"
+        assertEquals(WorkspaceAiActionType.TOGGLE_TODO, result.actions[5].type)
+        assertEquals("买牛奶", result.actions[5].todoText)
+        assertFalse(result.actions[5].todoDone)
+
+        // 6: Explicit empty array REPLACE_TAGS clears all tags
+        assertEquals(WorkspaceAiActionType.REPLACE_TAGS, result.actions[6].type)
+        assertTrue(result.actions[6].tags.isEmpty())
+
+        // 7: Valid non-empty array REPLACE_TAGS preserves normalized tags
+        assertEquals(WorkspaceAiActionType.REPLACE_TAGS, result.actions[7].type)
+        assertEquals(listOf("工作", "项目"), result.actions[7].tags)
+    }
+
+    @Test
+    fun parseFutureReminderMillisConvertsIsoTimezonesAndRejectsInvalidCalendarDates() {
+        val baseNow = ZonedDateTime.parse("2026-12-20T10:00:00+08:00").toInstant().toEpochMilli()
+
+        // UTC Z (04:00Z = 12:00+08:00, 未来 2 小时)
+        val utcTwoHoursLater = AiJsonSanitizer.parseFutureReminderMillis(
+            rawReminder = "2026-12-20T04:00:00Z",
+            nowMillis = baseNow,
+            zoneId = zone,
+        )
+        assertEquals(Instant.parse("2026-12-20T04:00:00Z").toEpochMilli(), utcTwoHoursLater)
+
+        // UTC Z 次日 01:00Z = 09:00+08:00，不应误解析为本地 01:00+08:00
+        val utcNextMorning = AiJsonSanitizer.parseFutureReminderMillis(
+            rawReminder = "2026-12-21T01:00:00Z",
+            nowMillis = baseNow,
+            zoneId = zone,
+        )
+        assertEquals(Instant.parse("2026-12-21T01:00:00Z").toEpochMilli(), utcNextMorning)
+
+        // 小写 t/z
+        val lowercaseIso = AiJsonSanitizer.parseFutureReminderMillis(
+            rawReminder = "2026-12-20t04:30:00z",
+            nowMillis = baseNow,
+            zoneId = zone,
+        )
+        assertEquals(Instant.parse("2026-12-20T04:30:00Z").toEpochMilli(), lowercaseIso)
+
+        // 负偏移 -05:00 (00:00-05:00 = 05:00Z = 13:00+08:00)
+        val negativeOffset = AiJsonSanitizer.parseFutureReminderMillis(
+            rawReminder = "2026-12-20T00:00:00-05:00",
+            nowMillis = baseNow,
+            zoneId = zone,
+        )
+        assertEquals(Instant.parse("2026-12-20T05:00:00Z").toEpochMilli(), negativeOffset)
+
+        // 无冒号偏移 +0530 (11:00+0530 = 05:30Z = 13:30+08:00)
+        val compactOffset = AiJsonSanitizer.parseFutureReminderMillis(
+            rawReminder = "2026-12-20T11:00:00+0530",
+            nowMillis = baseNow,
+            zoneId = zone,
+        )
+        assertEquals(Instant.parse("2026-12-20T05:30:00Z").toEpochMilli(), compactOffset)
+
+        // 过去的 UTC 时间应返回 null (01:00Z = 09:00+08:00 < 10:00+08:00)
+        assertNull(
+            AiJsonSanitizer.parseFutureReminderMillis(
+                rawReminder = "2026-12-20T01:00:00Z",
+                nowMillis = baseNow,
+                zoneId = zone,
+            ),
+        )
+
+        // 严格日历校验：拒绝未来年份的 2 月 30 日、平年 2 月 29 日、4 月 31 日、非法时区偏移
+        assertNull(AiJsonSanitizer.parseFutureReminderMillis("2027-02-30 09:00", baseNow, zone))
+        assertNull(AiJsonSanitizer.parseFutureReminderMillis("2027-02-29 09:00", baseNow, zone))
+        assertNull(AiJsonSanitizer.parseFutureReminderMillis("2027-04-31 18:00", baseNow, zone))
+        assertNull(AiJsonSanitizer.parseFutureReminderMillis("2027-02-30T09:00:00Z", baseNow, zone))
+        assertNull(AiJsonSanitizer.parseFutureReminderMillis("2026-12-21T09:00:00+25:00", baseNow, zone))
+
+        // 闰年 2028-02-29 正常解析
+        val leapDay = AiJsonSanitizer.parseFutureReminderMillis("2028-02-29 09:00", baseNow, zone)
+        assertEquals(
+            LocalDateTime.of(2028, 2, 29, 9, 0).atZone(zone).toInstant().toEpochMilli(),
+            leapDay,
+        )
     }
 }
